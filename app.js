@@ -1015,7 +1015,7 @@ async function drawVenueMap(events) {
     venueMapInstance._mfcMarkers.clearLayers();
     for (const event of events) {
       L.marker([Number(event.latitude), Number(event.longitude)])
-        .bindPopup(`<strong>${esc(event.title)}</strong><br>${esc(event.venue)}<br>${esc(fmtDate(event.date, { year: "numeric", month: "numeric", day: "numeric" }))}`)
+        .bindPopup(`<strong>${esc(event.venue)}</strong>`)
         .addTo(venueMapInstance._mfcMarkers);
     }
     if (events.length === 1) venueMapInstance.setView([Number(events[0].latitude), Number(events[0].longitude)], 13);

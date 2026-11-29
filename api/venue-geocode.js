@@ -20,15 +20,19 @@ async function handler(req, res) {
     const batchResults = await Promise.all(
       batch.map(async (venue) => {
         const id = String(venue?.id || "").slice(0, 100);
-        const queries = [venue?.address, venue?.venue, venue?.query]
+        const address = String(venue?.address || "").trim().slice(0, 300);
+        const venueName = String(venue?.venue || "").trim().slice(0, 300);
+        const cleanVenueName = venueName.replace(/^[^｜|]{1,12}[｜|]\s*/u, "").trim();
+        const queries = [address, cleanVenueName, venue?.query, venueName]
           .map((value) => String(value || "").trim().slice(0, 300))
-          .filter((query, position, all) => query && all.indexOf(query) === position);
+          .filter((query, position, all) => query && all.indexOf(query) === position)
+          .slice(0, 2);
         if (!id || !queries.length)
           return { id, error: "会場名または住所がありません。" };
         let lastError;
         for (const query of queries) {
           try {
-            return { id, ...(await geocodeVenue(query)) };
+            return { id, ...(await geocodeVenue(query, 3000)) };
           } catch (error) {
             lastError = error;
           }
