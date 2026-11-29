@@ -61,7 +61,7 @@ async function getJson(url, timeout = TIMEOUT_MS) {
   return response.json();
 }
 
-async function geocodeVenue(destination) {
+async function geocodeVenue(destination, timeout = TIMEOUT_MS) {
   const query = String(destination || "")
     .trim()
     .slice(0, 300);
@@ -81,7 +81,7 @@ async function geocodeVenue(destination) {
     lat: "35.6114",
     lon: "139.6267",
   }).toString();
-  const geocoded = await getJson(geocodeUrl);
+  const geocoded = await getJson(geocodeUrl, timeout);
   const feature = geocoded?.features?.[0];
   const coordinates = feature?.geometry?.coordinates;
   if (

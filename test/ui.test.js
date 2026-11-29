@@ -1262,3 +1262,52 @@ test("automatically geocodes tournament venues when the map is first opened", as
   );
   dom.window.close();
 });
+
+test("map pin popup shows only the venue name", async () => {
+  const dom = boot({
+    currentUser: "メンバー",
+    events: [
+      {
+        id: "venue-pin",
+        title: "大会タイトルは表示しない",
+        type: "大会",
+        date: "2026-01-01T09:00:00+09:00",
+        venue: "あおばスカイフィールド",
+        address: "神奈川県横浜市港北区北新横浜1-12",
+        capacity: 12,
+        min: 1,
+        fee: 0,
+        feeUnit: "人",
+        players: [],
+        waitlist: [],
+        expenses: [],
+        latitude: 35.51,
+        longitude: 139.61,
+      },
+    ],
+  });
+  const popups = [];
+  const map = {
+    setView() { return this; },
+    invalidateSize() {},
+    fitBounds() {},
+  };
+  dom.window.L = {
+    map: () => map,
+    tileLayer: () => ({ addTo() { return this; } }),
+    featureGroup: () => ({
+      addTo() { return this; },
+      clearLayers() {},
+      getBounds: () => ({ pad: () => ({}) }),
+    }),
+    marker: () => ({
+      bindPopup(content) { popups.push(content); return this; },
+      addTo() { return this; },
+    }),
+  };
+  dom.window.document.querySelector('[data-view="map"]').click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.ok(popups.includes("<strong>あおばスカイフィールド</strong>"));
+  assert.ok(popups.every((popup) => !popup.includes("大会タイトルは表示しない")));
+  dom.window.close();
+});

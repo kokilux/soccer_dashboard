@@ -197,3 +197,60 @@ test("venue geocoding falls back from an unresolvable address to the venue name"
     global.fetch = originalFetch;
   }
 });
+
+test("venue geocoding searches a clean venue name without its prefecture label", async () => {
+  const venueGeocode = require("../api/venue-geocode");
+  const originalFetch = global.fetch;
+  const queries = [];
+  global.fetch = async (input) => {
+    const query = new URL(input).searchParams.get("q");
+    queries.push(query);
+    return {
+      ok: true,
+      json: async () => query === "神奈川県横浜市港北区北新横浜1-12"
+        ? { features: [] }
+        : {
+            features: [
+              {
+                geometry: { coordinates: [139.61, 35.51] },
+                properties: { name: "あおばスカイフィールド" },
+              },
+            ],
+          },
+    };
+  };
+  const result = {
+    headers: {},
+    statusCode: 0,
+    body: null,
+    setHeader(name, value) { this.headers[name] = value; },
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+  try {
+    await venueGeocode(
+      {
+        method: "POST",
+        headers: { "x-forwarded-for": `aoba-clean-name-${Date.now()}` },
+        body: {
+          venues: [
+            {
+              id: "aoba-cup",
+              address: "神奈川県横浜市港北区北新横浜1-12",
+              venue: "神奈川｜あおばスカイフィールド",
+            },
+          ],
+        },
+      },
+      result,
+    );
+    assert.equal(result.statusCode, 200);
+    assert.deepEqual(queries, [
+      "神奈川県横浜市港北区北新横浜1-12",
+      "あおばスカイフィールド",
+    ]);
+    assert.equal(result.body.results[0].latitude, 35.51);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
