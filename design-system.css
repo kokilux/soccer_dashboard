@@ -2329,3 +2329,47 @@ label {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Guest preview: fully interactive, clearly separated from shared team data */
+.guest-mode-choice {
+  display: grid;
+  gap: 8px;
+  margin-top: 15px;
+  padding: 13px;
+  border: 1px solid #f0e0c5;
+  border-radius: 9px;
+  background: #fffaf1;
+}
+.guest-mode-choice p {
+  margin: 0;
+  color: #5f5546;
+  font-size: 11px;
+  line-height: 1.55;
+}
+.guest-mode-choice .btn {
+  width: 100%;
+}
+.guest-mode-choice small {
+  color: #827969;
+  font-size: 10px;
+  line-height: 1.5;
+}
+.guest-workspace .sidebar-footer .status-dot {
+  background: var(--rakuten-orange);
+  box-shadow: 0 0 0 3px rgba(243, 152, 0, 0.13);
+}
+.guest-workspace .account-trigger {
+  border-color: #f1ddb5;
+  background: #fff8e8;
+  color: #9a6200;
+}
+@media (max-width: 580px) {
+  .guest-workspace .breadcrumb-team {
+    display: inline;
+    overflow: hidden;
+    max-width: 180px;
+    color: #8b5200;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
