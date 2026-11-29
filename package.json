@@ -6,6 +6,7 @@
     "node": ">=20"
   },
   "scripts": {
+    "check": "node --check app.js && node --check shared-store.js && node --check api/import-preview.js && node --check api/route-estimate.js && node --check api/venue-geocode.js",
     "test": "node --test"
   },
   "dependencies": {

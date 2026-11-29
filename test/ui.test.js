@@ -1162,6 +1162,8 @@ test("map page includes every registered tournament regardless of attendance or 
         players: [{ name: "メンバー", paid: false }],
         waitlist: [],
         expenses: [],
+        latitude: null,
+        longitude: null,
       },
     ],
   });
@@ -1171,6 +1173,37 @@ test("map page includes every registered tournament regardless of attendance or 
   assert.match(mapPage.textContent, /未参加の過去大会/);
   assert.match(mapPage.textContent, /今後の大会/);
   assert.match(mapPage.textContent, /地図に表示中/);
+  assert.match(mapPage.querySelector(".venue-map-summary").textContent, /1\s*\/\s*5/);
   assert.equal(mapPage.querySelectorAll(".venue-map-row").length, 5);
+  dom.window.close();
+});
+
+test("escapes shared event IDs before rendering them into HTML attributes", () => {
+  const maliciousId = '"><img src=x onerror="alert(1)">';
+  const dom = boot({
+    currentUser: "メンバー",
+    events: [
+      {
+        id: maliciousId,
+        title: "安全な大会名",
+        type: "大会",
+        date: "2027-02-01T09:00:00+09:00",
+        venue: "会場",
+        capacity: 12,
+        min: 1,
+        fee: 0,
+        feeUnit: "人",
+        players: [],
+        waitlist: [],
+        expenses: [],
+      },
+    ],
+  });
+  const card = [...dom.window.document.querySelectorAll(".event-card")].find(
+    (item) => item.textContent.includes("安全な大会名"),
+  );
+  assert.ok(card);
+  assert.equal(card.getAttribute("data-open"), maliciousId);
+  assert.equal(card.querySelector("img"), null);
   dom.window.close();
 });
