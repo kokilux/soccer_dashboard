@@ -20,17 +20,23 @@ async function handler(req, res) {
     const batchResults = await Promise.all(
       batch.map(async (venue) => {
         const id = String(venue?.id || "").slice(0, 100);
-        const query = String(venue?.query || "").trim().slice(0, 300);
-        if (!id || !query)
+        const queries = [venue?.address, venue?.venue, venue?.query]
+          .map((value) => String(value || "").trim().slice(0, 300))
+          .filter((query, position, all) => query && all.indexOf(query) === position);
+        if (!id || !queries.length)
           return { id, error: "会場名または住所がありません。" };
-        try {
-          return { id, ...(await geocodeVenue(query)) };
-        } catch (error) {
-          return {
-            id,
-            error: error.message || "会場の位置を取得できませんでした。",
-          };
+        let lastError;
+        for (const query of queries) {
+          try {
+            return { id, ...(await geocodeVenue(query)) };
+          } catch (error) {
+            lastError = error;
+          }
         }
+        return {
+          id,
+          error: lastError?.message || "会場の位置を取得できませんでした。",
+        };
       }),
     );
     results.push(...batchResults);

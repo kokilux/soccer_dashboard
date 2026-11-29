@@ -145,3 +145,51 @@ test("venue geocoding API processes at most nine venues in one request", async (
   assert.equal(result.statusCode, 200);
   assert.equal(result.body.results.length, 9);
 });
+
+test("venue geocoding falls back from an unresolvable address to the venue name", async () => {
+  const venueGeocode = require("../api/venue-geocode");
+  const originalFetch = global.fetch;
+  const queries = [];
+  global.fetch = async (input) => {
+    const url = new URL(input);
+    const query = url.searchParams.get("q");
+    queries.push(query);
+    return {
+      ok: true,
+      json: async () => query === "住所が曖昧"
+        ? { features: [] }
+        : {
+            features: [
+              {
+                geometry: { coordinates: [139.7, 35.7] },
+                properties: { name: "味の素スタジアム" },
+              },
+            ],
+          },
+    };
+  };
+  const result = {
+    headers: {},
+    statusCode: 0,
+    body: null,
+    setHeader(name, value) { this.headers[name] = value; },
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+  try {
+    await venueGeocode(
+      {
+        method: "POST",
+        headers: { "x-forwarded-for": `venue-fallback-${Date.now()}` },
+        body: { venues: [{ id: "fallback-cup", address: "住所が曖昧", venue: "味の素スタジアム" }] },
+      },
+      result,
+    );
+    assert.equal(result.statusCode, 200);
+    assert.deepEqual(queries, ["住所が曖昧", "味の素スタジアム"]);
+    assert.equal(result.body.results[0].latitude, 35.7);
+    assert.equal(result.body.results[0].longitude, 139.7);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
