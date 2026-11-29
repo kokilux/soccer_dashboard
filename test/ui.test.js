@@ -6,7 +6,12 @@ const { JSDOM } = require("jsdom");
 
 const root = path.join(__dirname, "..");
 const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
+const styles = fs.readFileSync(path.join(root, "design-system.css"), "utf8");
 const script = fs.readFileSync(path.join(root, "app.js"), "utf8");
+const sharedScript = fs.readFileSync(
+  path.join(root, "shared-store.js"),
+  "utf8",
+);
 
 function boot(storage) {
   const dom = new JSDOM(html, {
@@ -21,10 +26,51 @@ function boot(storage) {
   return dom;
 }
 
+test("uses consistent, accessible app navigation and Rakuten-red mobile tab bar", () => {
+  const dom = boot();
+  const document = dom.window.document;
+  const navigation = document.querySelectorAll(".nav-list .nav-item");
+  assert.equal(navigation.length, 4);
+  assert.equal(document.querySelectorAll(".nav-icon svg").length, 4);
+  assert.ok(
+    [...navigation].every((item) =>
+      item.querySelector(".nav-icon[aria-hidden='true']"),
+    ),
+  );
+  assert.ok(styles.includes("--rakuten-red: #bf0000;"));
+  const mobileStyles = styles.slice(
+    styles.lastIndexOf("@media (max-width: 580px)"),
+  );
+  assert.ok(mobileStyles.includes("position: fixed;"));
+  assert.ok(mobileStyles.includes("inset: auto 0 0;"));
+  dom.window.close();
+});
+
+test("configured shared mode requires team login and does not load app state from local storage", () => {
+  const dom = new JSDOM(html, {
+    url: "https://mfc.test/",
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+  });
+  dom.window.MFC_SUPABASE_CONFIG = {
+    url: "https://mickey.supabase.co",
+    anonKey: "public-anon-key",
+  };
+  dom.window.eval(sharedScript);
+  dom.window.eval(script);
+  assert.equal(dom.window.document.querySelector("#sharedGate").hidden, false);
+  assert.match(
+    dom.window.document.querySelector("#sharedGate").textContent,
+    /ログイン/,
+  );
+  assert.equal(dom.window.localStorage.getItem("playbook_mvp_v1"), null);
+  dom.window.close();
+});
+
 test("primary create-event button opens the creation dialog", () => {
   const dom = boot();
   const button = dom.window.document.querySelector(
-    ".home-welcome [data-action='create']",
+    ".home-welcome [data-action='create-practice']",
   );
   assert.ok(button);
   button.click();
@@ -38,11 +84,41 @@ test("primary create-event button opens the creation dialog", () => {
   dom.window.close();
 });
 
+test("dashboard unifies event management and shows every event rather than a short preview", () => {
+  const events = Array.from({ length: 6 }, (_, index) => ({
+    id: `all-${index + 1}`,
+    title: `来月の予定 ${index + 1}`,
+    type: index % 2 ? "練習会" : "大会",
+    date: `2026-12-${String(index + 2).padStart(2, "0")}T10:00:00+09:00`,
+    venue: "東京の会場",
+    capacity: 12,
+    min: 8,
+    fee: 0,
+    feeUnit: "人",
+    players: [],
+    waitlist: [],
+    expenses: [],
+  }));
+  const dom = boot({ events });
+  const document = dom.window.document;
+  assert.equal(document.querySelector("[data-view='events']"), null);
+  for (let index = 1; index <= events.length; index++) {
+    assert.match(
+      document.querySelector("#dashboardEvents").textContent,
+      new RegExp(`来月の予定 ${index}`),
+    );
+  }
+  assert.ok(
+    document.querySelectorAll("#dashboardEvents .event-card").length >= 6,
+  );
+  dom.window.close();
+});
+
 test("modal owns initial focus, closes on Escape, and restores focus", () => {
   const dom = boot();
   const document = dom.window.document;
   const trigger = document.querySelector(
-    ".home-welcome [data-action='create']",
+    ".home-welcome [data-action='create-practice']",
   );
   trigger.focus();
   trigger.click();
@@ -73,17 +149,48 @@ test("mobile navigation and scrim stay in sync", () => {
   dom.window.close();
 });
 
+test("calendar days with events have a visible marker and count", () => {
+  const dom = boot({
+    events: [
+      {
+        id: "calendar-marker",
+        title: "目立つイベント",
+        type: "練習会",
+        date: "2026-12-13T10:00:00+09:00",
+        venue: "会場",
+        capacity: 12,
+        min: 8,
+        fee: 0,
+        feeUnit: "人",
+        players: [],
+        waitlist: [],
+        expenses: [],
+      },
+    ],
+  });
+  const document = dom.window.document;
+  document.querySelector("[data-view='calendar']").click();
+  document.querySelector("[data-calendar-shift='1']").click();
+  const day = document.querySelector("[data-calendar-day='2026-12-13']");
+  assert.ok(day.classList.contains("has-events"));
+  assert.match(day.textContent, /\d+件/);
+  assert.match(day.getAttribute("aria-label"), /予定\d+件/);
+  dom.window.close();
+});
+
 test("creating an event saves it and immediately updates the management view", () => {
   const dom = boot();
   const document = dom.window.document;
-  document.querySelector(".home-welcome [data-action='create']").click();
+  document
+    .querySelector(".home-welcome [data-action='create-practice']")
+    .click();
   document.querySelector("#eventForm [name='title']").value = "夜のフットサル";
   document.querySelector("#eventForm [name='venue']").value =
     "世田谷スポーツセンター";
   document.querySelector("#saveEvent").click();
 
   assert.match(
-    document.querySelector("#view-events").textContent,
+    document.querySelector("#dashboardEvents").textContent,
     /夜のフットサル/,
   );
   const stored = JSON.parse(dom.window.localStorage.getItem("playbook_mvp_v1"));
@@ -95,7 +202,7 @@ test("creating an event saves it and immediately updates the management view", (
 test("supports dedicated practice creation and structured tournament overview fields", async () => {
   const practiceDom = boot();
   const practiceDocument = practiceDom.window.document;
-  practiceDocument.querySelector("[data-view='events']").click();
+  practiceDocument.querySelector("[data-view='dashboard']").click();
   practiceDocument.querySelector("[data-action='create-practice']").click();
   assert.equal(
     practiceDocument.querySelector("#eventForm [name='type']").value,
@@ -127,7 +234,7 @@ test("supports dedicated practice creation and structured tournament overview fi
     headers: { get: () => "application/json" },
     json: async () => ({ route: { durationMinutes: 18, distanceKm: 9 } }),
   });
-  tournamentDocument.querySelector("[data-view='events']").click();
+  tournamentDocument.querySelector("[data-view='dashboard']").click();
   tournamentDocument.querySelector("[data-action='add-tournament']").click();
   tournamentDocument.querySelector("#eventForm [name='title']").value =
     "週末ソサイチ大会";
@@ -212,7 +319,9 @@ test("editing an event refreshes both its saved card and selected detail", async
       },
     }),
   });
-  document.querySelector(".home-welcome [data-action='create']").click();
+  document
+    .querySelector(".home-welcome [data-action='create-practice']")
+    .click();
   document.querySelector("#eventForm [name='title']").value =
     "編集前のイベント";
   document.querySelector("#eventForm [name='venue']").value =
@@ -226,7 +335,7 @@ test("editing an event refreshes both its saved card and selected detail", async
   await new Promise((resolve) => setTimeout(resolve, 0));
 
   assert.match(
-    document.querySelector("#view-events").textContent,
+    document.querySelector("#dashboardEvents").textContent,
     /編集後のイベント/,
   );
   assert.match(
@@ -235,6 +344,121 @@ test("editing an event refreshes both its saved card and selected detail", async
   );
   const stored = JSON.parse(dom.window.localStorage.getItem("playbook_mvp_v1"));
   assert.ok(stored.events.some((event) => event.title === "編集後のイベント"));
+  dom.window.close();
+});
+
+test("access search accepts a typed venue and updates the route destination", async () => {
+  const dom = boot({
+    events: [
+      {
+        id: "access-search",
+        title: "アクセス検索テスト",
+        type: "練習会",
+        date: "2026-12-30T10:00:00+09:00",
+        venue: "会場名",
+        address: "元の住所",
+        capacity: 12,
+        min: 8,
+        fee: 0,
+        feeUnit: "人",
+        players: [],
+        waitlist: [],
+        expenses: [],
+      },
+    ],
+  });
+  const document = dom.window.document;
+  const destinations = [];
+  dom.window.fetch = async (_url, options) => {
+    destinations.push(JSON.parse(options.body).destination);
+    return {
+      ok: true,
+      headers: { get: () => "application/json" },
+      json: async () => ({
+        route: {
+          distanceKm: 7.8,
+          durationMinutes: 16,
+          fetchedAt: new Date().toISOString(),
+        },
+      }),
+    };
+  };
+  document.querySelector(".event-card[data-open='access-search']").click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const form = document.querySelector("#modalRoot [data-route-search-form]");
+  assert.ok(form);
+  form.elements.destination.value = "横浜駅西口フットサル場";
+  form.dispatchEvent(
+    new dom.window.Event("submit", { bubbles: true, cancelable: true }),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(destinations.at(-1), "横浜駅西口フットサル場");
+  const stored = JSON.parse(dom.window.localStorage.getItem("playbook_mvp_v1"));
+  const event = stored.events.find(
+    (candidate) => candidate.id === "access-search",
+  );
+  assert.equal(event.routeQuery, "横浜駅西口フットサル場");
+  assert.equal(event.routeDestination, "横浜駅西口フットサル場");
+  dom.window.close();
+});
+
+test("participant fees automatically become shared settlement entries and update with attendance", async () => {
+  const dom = boot({
+    events: [
+      {
+        id: "per-person-fee",
+        title: "参加費自動登録テスト",
+        type: "大会",
+        date: "2026-12-30T10:00:00+09:00",
+        venue: "会場",
+        capacity: 12,
+        min: 1,
+        fee: 2500,
+        feeUnit: "人",
+        organizer: "主催者",
+        players: [
+          { name: "A", paid: false },
+          { name: "B", paid: false },
+        ],
+        waitlist: [],
+        expenses: [],
+      },
+    ],
+  });
+  const document = dom.window.document;
+  dom.window.fetch = async () => ({
+    ok: true,
+    headers: { get: () => "application/json" },
+    json: async () => ({
+      route: {
+        durationMinutes: 10,
+        distanceKm: 3,
+        fetchedAt: new Date().toISOString(),
+      },
+    }),
+  });
+  let stored = JSON.parse(dom.window.localStorage.getItem("playbook_mvp_v1"));
+  let event = stored.events.find(
+    (candidate) => candidate.id === "per-person-fee",
+  );
+  assert.equal(
+    event.expenses.find((expense) => expense.autoType === "participation-fee")
+      .amount,
+    5000,
+  );
+
+  document.querySelector(".event-card[data-open='per-person-fee']").click();
+  document.querySelector("#modalRoot [data-action='join']").click();
+  document.querySelector("#addMember").click();
+  stored = JSON.parse(dom.window.localStorage.getItem("playbook_mvp_v1"));
+  event = stored.events.find((candidate) => candidate.id === "per-person-fee");
+  assert.equal(event.players.length, 3);
+  assert.equal(
+    event.expenses.find((expense) => expense.autoType === "participation-fee")
+      .amount,
+    7500,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 0));
   dom.window.close();
 });
 
@@ -279,7 +503,7 @@ test("does not attach an in-flight route estimate to a newly edited venue", asyn
           }),
       }),
     );
-  document.querySelector("[data-view='events']").click();
+  document.querySelector("[data-view='dashboard']").click();
   document.querySelector(".event-card[data-open='route-race']").click();
   assert.equal(requests.length, 1);
   document.querySelector("#modalRoot [data-action='edit']").click();
@@ -306,7 +530,9 @@ test("does not attach an in-flight route estimate to a newly edited venue", asyn
 test("rejects an event whose minimum attendance exceeds capacity", () => {
   const dom = boot();
   const document = dom.window.document;
-  document.querySelector(".home-welcome [data-action='create']").click();
+  document
+    .querySelector(".home-welcome [data-action='create-practice']")
+    .click();
   const form = document.querySelector("#eventForm");
   form.elements.title.value = "参加人数が成立しないイベント";
   form.elements.venue.value = "世田谷スポーツセンター";
@@ -330,7 +556,9 @@ test("keeps the creation form open and does not claim success when storage fails
       throw new dom.window.DOMException("Quota exceeded", "QuotaExceededError");
     },
   });
-  document.querySelector(".home-welcome [data-action='create']").click();
+  document
+    .querySelector(".home-welcome [data-action='create-practice']")
+    .click();
   document.querySelector("#eventForm [name='title']").value = "未保存イベント";
   document.querySelector("#eventForm [name='venue']").value = "会場";
   document.querySelector("#saveEvent").click();
@@ -353,7 +581,7 @@ test("keeps the settlement page focused on totals and relevant next steps", () =
   document.querySelector("[data-view='settlement']").click();
   const page = document.querySelector("#view-settlement");
   assert.ok(page.querySelector(".finance-summary"));
-  assert.ok(page.querySelector(".finance-empty"));
+  assert.ok(page.querySelector(".finance-list"));
   assert.equal(page.querySelector(".compact-list"), null);
   assert.equal(page.querySelector(".split-note"), null);
   assert.match(page.textContent, /立替経費/);
@@ -367,7 +595,7 @@ test("does not render duplicate dates or fake clickable team/profile controls", 
   assert.equal(document.querySelectorAll("#todayLabel").length, 1);
   assert.equal(document.querySelectorAll(".home-date").length, 0);
   assert.equal(document.querySelector(".team-card .dots"), null);
-  assert.equal(document.querySelector(".avatar").tagName, "SPAN");
+  assert.equal(document.querySelector(".avatar").tagName, "BUTTON");
   assert.match(
     document.querySelector(".team-card").textContent,
     /Mickey Football Club/,
@@ -435,7 +663,7 @@ test("refuses to turn unsafe event sources into clickable links", () => {
     ],
   });
   const document = dom.window.document;
-  document.querySelector("[data-view='events']").click();
+  document.querySelector("[data-view='dashboard']").click();
   document.querySelector(".event-card[data-open='unsafe-source']").click();
   assert.equal(
     document.querySelector("#modalRoot a[href^='javascript:']"),

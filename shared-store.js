@@ -1,0 +1,213 @@
+/* Supabase Auth + RPC client. Application data is never stored in browser localStorage in shared mode. */
+(() => {
+  const config = window.MFC_SUPABASE_CONFIG || {};
+  const sessionKey = "mfc_auth_session_v1";
+  const teamKey = "mfc_active_team_v1";
+  let session = readJson(sessionKey);
+  let teamId = localStorage.getItem(teamKey) || "";
+  let team = null;
+  let revision = 0;
+  let refreshing = null;
+
+  function readJson(key) {
+    try {
+      return JSON.parse(localStorage.getItem(key) || "null");
+    } catch {
+      return null;
+    }
+  }
+
+  function isConfigured() {
+    try {
+      const url = new URL(String(config.url || ""));
+      return url.protocol === "https:" && Boolean(config.anonKey);
+    } catch {
+      return false;
+    }
+  }
+
+  function baseUrl() {
+    return String(config.url).replace(/\/+$/, "");
+  }
+
+  function saveSession(value) {
+    session = value;
+    if (session?.access_token)
+      localStorage.setItem(sessionKey, JSON.stringify(session));
+    else localStorage.removeItem(sessionKey);
+  }
+
+  function authHeaders(token = "") {
+    return {
+      apikey: config.anonKey,
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      "Content-Type": "application/json",
+    };
+  }
+
+  async function readResponse(response) {
+    const text = await response.text();
+    let payload = {};
+    try {
+      payload = text ? JSON.parse(text) : {};
+    } catch {
+      payload = { message: text.slice(0, 300) };
+    }
+    if (!response.ok) {
+      const error = new Error(
+        payload.msg ||
+          payload.message ||
+          payload.error_description ||
+          payload.error ||
+          `共有データへの接続に失敗しました (${response.status})`,
+      );
+      error.status = response.status;
+      error.code = payload.code;
+      throw error;
+    }
+    return payload;
+  }
+
+  async function authRequest(path, body) {
+    const response = await fetch(`${baseUrl()}/auth/v1/${path}`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify(body),
+    });
+    return readResponse(response);
+  }
+
+  async function refreshSession() {
+    if (!session?.refresh_token) throw new Error("再ログインしてください。");
+    if (refreshing) return refreshing;
+    refreshing = authRequest("token?grant_type=refresh_token", {
+      refresh_token: session.refresh_token,
+    })
+      .then((value) => {
+        saveSession(value);
+        return value;
+      })
+      .catch((error) => {
+        saveSession(null);
+        throw error;
+      })
+      .finally(() => {
+        refreshing = null;
+      });
+    return refreshing;
+  }
+
+  async function rpc(name, body, retry = true) {
+    if (!session?.access_token) throw new Error("ログインが必要です。");
+    const response = await fetch(`${baseUrl()}/rest/v1/rpc/${name}`, {
+      method: "POST",
+      headers: authHeaders(session.access_token),
+      body: JSON.stringify(body),
+    });
+    if (response.status === 401 && retry) {
+      await refreshSession();
+      return rpc(name, body, false);
+    }
+    return readResponse(response);
+  }
+
+  async function signUp(email, password, displayName) {
+    const value = await authRequest("signup", {
+      email: email.trim(),
+      password,
+      data: { full_name: displayName.trim() },
+    });
+    if (value.access_token) saveSession(value);
+    return value;
+  }
+
+  async function signIn(email, password) {
+    const value = await authRequest("token?grant_type=password", {
+      email: email.trim(),
+      password,
+    });
+    saveSession(value);
+    return value;
+  }
+
+  async function signOut() {
+    try {
+      if (session?.access_token) {
+        await fetch(`${baseUrl()}/auth/v1/logout`, {
+          method: "POST",
+          headers: authHeaders(session.access_token),
+        });
+      }
+    } finally {
+      saveSession(null);
+      team = null;
+      teamId = "";
+      revision = 0;
+      localStorage.removeItem(teamKey);
+    }
+  }
+
+  function getSession() {
+    return session;
+  }
+
+  function getActiveTeam() {
+    return team;
+  }
+
+  async function loadTeam(id = teamId) {
+    if (!id) return null;
+    const value = await rpc("get_team_snapshot", { p_team_id: id });
+    team = value;
+    teamId = value.id;
+    revision = Number(value.revision) || 0;
+    localStorage.setItem(teamKey, teamId);
+    return value;
+  }
+
+  async function createTeam(name, payload) {
+    const value = await rpc("create_team", {
+      p_name: name,
+      p_payload: payload,
+    });
+    team = value;
+    teamId = value.id;
+    revision = Number(value.revision) || 0;
+    localStorage.setItem(teamKey, teamId);
+    return value;
+  }
+
+  async function joinTeam(inviteCode) {
+    const value = await rpc("join_team", { p_invite_code: inviteCode.trim() });
+    team = value;
+    teamId = value.id;
+    revision = Number(value.revision) || 0;
+    localStorage.setItem(teamKey, teamId);
+    return value;
+  }
+
+  async function saveTeamState(payload) {
+    if (!teamId) throw new Error("共有チームが選択されていません。");
+    const value = await rpc("save_team_state", {
+      p_team_id: teamId,
+      p_payload: payload,
+      p_expected_revision: revision,
+    });
+    revision = Number(value.revision) || revision + 1;
+    if (team) team.revision = revision;
+    return { ...value, revision };
+  }
+
+  window.MFCShared = {
+    isConfigured,
+    getSession,
+    getActiveTeam,
+    signUp,
+    signIn,
+    signOut,
+    loadTeam,
+    createTeam,
+    joinTeam,
+    saveTeamState,
+  };
+})();

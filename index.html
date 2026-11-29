@@ -34,23 +34,43 @@
         <div class="side-label">チームメニュー</div>
         <nav class="nav-list" aria-label="メインナビゲーション">
           <button class="nav-item active" data-view="dashboard">
-            <span class="nav-icon">▦</span>ダッシュボード
+            <span class="nav-icon" aria-hidden="true"
+              ><svg viewBox="0 0 24 24">
+                <rect x="3.5" y="3.5" width="7" height="7" rx="1.5" />
+                <rect x="13.5" y="3.5" width="7" height="7" rx="1.5" />
+                <rect x="3.5" y="13.5" width="7" height="7" rx="1.5" />
+                <rect
+                  x="13.5"
+                  y="13.5"
+                  width="7"
+                  height="7"
+                  rx="1.5"
+                /></svg></span
+            >ダッシュボード<span class="nav-count" id="eventCount">0</span>
           </button>
           <button class="nav-item" data-view="calendar">
-            <span class="nav-icon">▣</span>カレンダー
-          </button>
-          <button class="nav-item" data-view="events">
-            <span class="nav-icon">◷</span>イベント管理<span
-              class="nav-count"
-              id="eventCount"
-              >0</span
-            >
+            <span class="nav-icon" aria-hidden="true"
+              ><svg viewBox="0 0 24 24">
+                <rect x="3.5" y="5" width="17" height="15.5" rx="2" />
+                <path
+                  d="M7.5 3.5v3M16.5 3.5v3M3.5 9.5h17M8 13h3m2 0h3M8 16.5h3"
+                /></svg></span
+            >カレンダー
           </button>
           <button class="nav-item" data-view="tournaments">
-            <span class="nav-icon">⌕</span>大会を探す
+            <span class="nav-icon" aria-hidden="true"
+              ><svg viewBox="0 0 24 24">
+                <path
+                  d="M8 4h8v4.5a4 4 0 0 1-8 0V4ZM8 6H4v1a4 4 0 0 0 4 4m8-5h4v1a4 4 0 0 1-4 4M12 12.5V18m-4 2h8m-6-2h4"
+                /></svg></span
+            >大会を探す
           </button>
           <button class="nav-item" data-view="settlement">
-            <span class="nav-icon">↗</span>会計・精算
+            <span class="nav-icon" aria-hidden="true"
+              ><svg viewBox="0 0 24 24">
+                <rect x="3" y="5" width="18" height="14" rx="2" />
+                <path d="M3 10h18m-13 4h4m3 0h2" /></svg></span
+            >会計・精算
           </button>
         </nav>
         <div class="sidebar-spacer"></div>
@@ -62,7 +82,8 @@
           </div>
         </div>
         <div class="sidebar-footer">
-          <span class="status-dot"></span><span>この端末に保存</span
+          <span class="status-dot"></span
+          ><span id="storageLabel">この端末に保存</span
           ><span class="version">PLAYBOOK</span>
         </div>
       </aside>
@@ -90,15 +111,19 @@
           </div>
           <div class="top-actions">
             <span class="today-label" id="todayLabel"></span
-            ><span class="avatar" aria-label="ログイン中: 健太" title="健太"
-              >健</span
+            ><button
+              class="avatar account-trigger"
+              id="accountButton"
+              aria-label="アカウントと共有設定"
+              title="アカウント設定"
             >
+              健
+            </button>
           </div>
         </header>
         <section class="page-wrap">
           <div id="view-dashboard" class="view active"></div>
           <div id="view-calendar" class="view"></div>
-          <div id="view-events" class="view"></div>
           <div id="view-tournaments" class="view"></div>
           <div id="view-settlement" class="view"></div>
         </section>
@@ -106,6 +131,9 @@
     </div>
     <div id="modalRoot"></div>
     <div id="toast" class="toast" role="status"></div>
+    <div id="sharedGate" class="shared-gate" hidden></div>
+    <script src="supabase-config.js"></script>
+    <script src="shared-store.js"></script>
     <script src="app.js"></script>
   </body>
 </html>
