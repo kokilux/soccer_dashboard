@@ -45,7 +45,9 @@ test("uses consistent, accessible app navigation and Rakuten-red mobile tab bar"
   dom.window.close();
 });
 
-test("guest mode allows local edits without writing to the shared workspace", () => {
+test("guest mode joins the shared club and can create shared events without member credentials", async () => {
+  const calls = [];
+  let revision = 0;
   const dom = new JSDOM(html, {
     url: "https://mfc.test/",
     runScripts: "outside-only",
@@ -55,46 +57,190 @@ test("guest mode allows local edits without writing to the shared workspace", ()
     url: "https://mickey.supabase.co",
     anonKey: "public-anon-key",
   };
+  dom.window.fetch = async (url, options = {}) => {
+    calls.push({ url: String(url), options });
+    if (String(url).endsWith("/auth/v1/signup"))
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            access_token: "guest-jwt",
+            refresh_token: "guest-refresh",
+            user: {
+              id: "guest-1",
+              is_anonymous: true,
+              user_metadata: { full_name: "ゲスト" },
+            },
+          }),
+      };
+    if (String(url).endsWith("/rpc/get_or_create_club"))
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            id: "club-1",
+            name: "MICKEY FOOTBALL CLUB",
+            payload: { events: [], teamMembers: [] },
+            revision,
+          }),
+      };
+    if (String(url).endsWith("/rpc/save_team_state"))
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ revision: ++revision }),
+      };
+    throw new Error(`Unexpected request: ${url}`);
+  };
   dom.window.eval(sharedScript);
   dom.window.eval(script);
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
   const document = dom.window.document;
-  document.querySelector("#sharedGuestMode").click();
+  assert.equal(dom.window.MFCShared.isAnonymous(), true);
   assert.equal(document.querySelector("#sharedGate").hidden, true);
-  assert.equal(document.body.classList.contains("guest-workspace"), true);
+  assert.equal(document.body.classList.contains("shared-guest"), true);
+  assert.equal(document.querySelector(".shared-team-gate"), null);
+  assert.equal(document.querySelector("#createSharedTeam"), null);
+  assert.equal(document.querySelector("#joinSharedTeam"), null);
   assert.match(
-    document.querySelector("#dashboardEvents").textContent,
-    /ゲスト体験/,
+    document.querySelector("#storageLabel").textContent,
+    /全員に共有/,
   );
+
   document
     .querySelector(".home-welcome [data-action='create-practice']")
     .click();
-  document.querySelector("#eventForm [name='title']").value =
-    "ゲストが作った練習会";
-  document.querySelector("#eventForm [name='venue']").value = "サンプル会場";
+  document.querySelector("#eventForm [name='title']").value = "ゲスト作成予定";
+  document.querySelector("#eventForm [name='venue']").value = "練習会場";
   document.querySelector("#saveEvent").click();
   assert.match(
     document.querySelector("#dashboardEvents").textContent,
-    /ゲストが作った練習会/,
+    /ゲスト作成予定/,
+  );
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
+  const saveCall = calls.find((call) =>
+    call.url.endsWith("/rpc/save_team_state"),
+  );
+  assert.ok(saveCall);
+  assert.equal(saveCall.options.headers.Authorization, "Bearer guest-jwt");
+  assert.ok(
+    JSON.parse(saveCall.options.body).p_payload.events.some(
+      (event) => event.title === "ゲスト作成予定",
+    ),
   );
   assert.equal(dom.window.localStorage.getItem("playbook_mvp_v1"), null);
-  assert.equal(dom.window.localStorage.getItem("mfc_guest_mode_v1"), "1");
-  const guestState = JSON.parse(
-    dom.window.localStorage.getItem("mfc_guest_data_v1"),
-  );
-  assert.equal(guestState.currentUser, "ゲスト");
-  assert.equal(guestState.events[0].id, "guest-demo-practice");
-  assert.ok(
-    guestState.events.some((event) => event.title === "ゲストが作った練習会"),
-  );
-
-  document.querySelector("#accountButton").click();
-  document.querySelector("#guestSwitchToAccount").click();
-  assert.equal(document.querySelector("#sharedGate").hidden, false);
-  assert.equal(dom.window.localStorage.getItem("mfc_guest_mode_v1"), null);
+  assert.equal(dom.window.localStorage.getItem("mfc_guest_data_v1"), null);
   dom.window.close();
 });
 
-test("configured shared mode requires team login and does not load app state from local storage", () => {
+test("a signed-in member can view and update only their own payment", async () => {
+  const saves = [];
+  let revision = 2;
+  const dom = new JSDOM(html, {
+    url: "https://mfc.test/",
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+  });
+  dom.window.localStorage.setItem(
+    "mfc_auth_session_v1",
+    JSON.stringify({
+      access_token: "member-jwt",
+      refresh_token: "refresh-token",
+      user: {
+        id: "member-1",
+        email: "member@example.com",
+        user_metadata: { full_name: "メンバーA" },
+      },
+    }),
+  );
+  dom.window.MFC_SUPABASE_CONFIG = {
+    url: "https://mickey.supabase.co",
+    anonKey: "public-anon-key",
+  };
+  dom.window.fetch = async (url, options = {}) => {
+    if (String(url).endsWith("/rpc/get_or_create_club"))
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            id: "club-1",
+            name: "MICKEY FOOTBALL CLUB",
+            revision,
+            payload: {
+              events: [
+                {
+                  id: "pay-event",
+                  title: "支払い確認の練習会",
+                  type: "練習会",
+                  date: "2027-01-20T10:00:00+09:00",
+                  venue: "会場",
+                  capacity: 10,
+                  min: 2,
+                  fee: 1000,
+                  feeUnit: "人",
+                  players: [
+                    { name: "メンバーA", userId: "member-1", paid: false },
+                    { name: "メンバーB", userId: "member-2", paid: false },
+                  ],
+                  waitlist: [],
+                  expenses: [
+                    { label: "会場費", payer: "メンバーA", amount: 2000 },
+                  ],
+                  routeDestination: "会場",
+                  routeEstimate: {
+                    fetchedAt: new Date().toISOString(),
+                    durationMinutes: 20,
+                    distanceKm: 6,
+                  },
+                },
+              ],
+              teamMembers: ["メンバーA", "メンバーB"],
+            },
+          }),
+      };
+    if (String(url).endsWith("/rpc/save_team_state")) {
+      saves.push(JSON.parse(options.body).p_payload);
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ revision: ++revision }),
+      };
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  dom.window.eval(sharedScript);
+  dom.window.eval(script);
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
+  const document = dom.window.document;
+  document.querySelector("#dashboardEvents [data-open='pay-event']").click();
+  assert.equal(
+    document.querySelectorAll("#modalRoot .payment-check input").length,
+    1,
+  );
+  assert.match(
+    document.querySelector("#modalRoot .member-only-data").textContent,
+    /本人のみ/,
+  );
+  const ownPayment = document.querySelector("#modalRoot .payment-check input");
+  ownPayment.checked = true;
+  ownPayment.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
+  const saved = saves.at(-1).events.find((event) => event.id === "pay-event");
+  assert.equal(
+    saved.players.find((player) => player.userId === "member-1").paid,
+    true,
+  );
+  assert.equal(
+    saved.players.find((player) => player.userId === "member-2").paid,
+    false,
+  );
+  dom.window.close();
+});
+
+test("falls back to member sign-in if Supabase anonymous auth is disabled", async () => {
   const dom = new JSDOM(html, {
     url: "https://mfc.test/",
     runScripts: "outside-only",
@@ -104,12 +250,22 @@ test("configured shared mode requires team login and does not load app state fro
     url: "https://mickey.supabase.co",
     anonKey: "public-anon-key",
   };
+  dom.window.fetch = async () => ({
+    ok: false,
+    status: 422,
+    text: async () =>
+      JSON.stringify({ message: "Anonymous sign-ins are disabled" }),
+  });
   dom.window.eval(sharedScript);
   dom.window.eval(script);
-  assert.equal(dom.window.document.querySelector("#sharedGate").hidden, false);
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
+  const document = dom.window.document;
+  assert.equal(document.querySelector("#sharedGate").hidden, false);
+  assert.ok(document.querySelector("#sharedLoginForm"));
+  assert.ok(document.querySelector("#sharedGuestMode"));
   assert.match(
-    dom.window.document.querySelector("#sharedGate").textContent,
-    /ログイン/,
+    document.querySelector("#sharedGateMessage").textContent,
+    /Anonymous sign-ins are disabled/,
   );
   assert.equal(dom.window.localStorage.getItem("playbook_mvp_v1"), null);
   dom.window.close();
@@ -646,7 +802,7 @@ test("does not render duplicate dates or fake clickable team/profile controls", 
   assert.equal(document.querySelector(".avatar").tagName, "BUTTON");
   assert.match(
     document.querySelector(".team-card").textContent,
-    /Mickey Football Club/,
+    /MICKEY FOOTBALL CLUB/,
   );
   dom.window.close();
 });

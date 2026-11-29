@@ -2354,17 +2354,50 @@ label {
   font-size: 10px;
   line-height: 1.5;
 }
-.guest-workspace .sidebar-footer .status-dot {
+.shared-guest .sidebar-footer .status-dot {
   background: var(--rakuten-orange);
   box-shadow: 0 0 0 3px rgba(243, 152, 0, 0.13);
 }
-.guest-workspace .account-trigger {
+.shared-guest .account-trigger {
   border-color: #f1ddb5;
   background: #fff8e8;
   color: #9a6200;
 }
 @media (max-width: 580px) {
-  .guest-workspace .breadcrumb-team {
+  .shared-guest .breadcrumb-team {
+    display: inline;
+    overflow: hidden;
+    max-width: 180px;
+    color: #8b5200;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.shared-guest .expense-panel {
+  display: none;
+}
+.member-only-data {
+  align-self: center;
+  color: #858585;
+  font-size: 10px;
+  white-space: nowrap;
+}
+.member-only-summary {
+  padding: 22px;
+  border-radius: 10px;
+}
+.member-only-summary strong {
+  color: #292929;
+  font-size: 14px;
+}
+.member-only-summary p {
+  color: #737373;
+  font-size: 12px;
+  line-height: 1.7;
+}
+@media (max-width: 580px) {
+  .shared-guest .breadcrumb-team {
     display: inline;
     overflow: hidden;
     max-width: 180px;

@@ -1,16 +1,8 @@
 const STORE = "playbook_mvp_v1";
-const GUEST_STORE = "mfc_guest_data_v1";
-const GUEST_MODE_KEY = "mfc_guest_mode_v1";
-const TEAM_NAME = "Mickey Football Club";
+const TEAM_NAME = "MICKEY FOOTBALL CLUB";
 const SHARED_MODE = Boolean(window.MFCShared?.isConfigured());
 const initial = { events: [], currentUser: "健太", teamMembers: [] };
-let guestMode = SHARED_MODE && localStorage.getItem(GUEST_MODE_KEY) === "1";
-let guestData = null;
-try {
-  guestData = JSON.parse(localStorage.getItem(GUEST_STORE) || "null");
-} catch {
-  guestData = null;
-}
+let guestMode = Boolean(SHARED_MODE && window.MFCShared?.isAnonymous());
 let sharedTeam = null;
 let sharedSaveQueue = Promise.resolve();
 let sharedSavePending = 0;
@@ -78,11 +70,8 @@ try {
 } catch {
   localMigrationState = null;
 }
-state = guestMode
-  ? guestData || { ...initial, currentUser: "ゲスト" }
-  : SHARED_MODE || !localMigrationState
-    ? { ...initial }
-    : localMigrationState;
+state =
+  SHARED_MODE || !localMigrationState ? { ...initial } : localMigrationState;
 if (!state || typeof state !== "object" || Array.isArray(state))
   state = { ...initial };
 let dataChanged = false;
@@ -409,17 +398,20 @@ const badge = (s) => `<span class="tag tag-${s}">${statusText(s)}</span>`;
 const externalStatusMarkup = (s) =>
   `<span class="external-flag ${/受付終了|完売|満席/.test(s) ? "tag-closed" : /残り|あと|待ち/.test(s) ? "tag-wait" : "tag-open"}">公式：${esc(s)}</span>`;
 const eventById = (id) => state.events.find((e) => e.id === id);
+function currentMemberId() {
+  return guestMode
+    ? ""
+    : String(window.MFCShared?.getSession()?.user?.id || "");
+}
+function paymentControlMarkup(event, person, index, each) {
+  if (!SHARED_MODE)
+    return `<label class="payment-check"><input type="checkbox" data-paid-index="${index}" data-id="${event.id}" ${person.paid ? "checked" : ""}><span>${person.paid ? "支払済み" : `¥${yen(each)} 未払い`}</span></label>`;
+  if (guestMode) return '<span class="member-only-data">メンバー限定</span>';
+  if (!currentMemberId() || person.userId !== currentMemberId())
+    return '<span class="member-only-data">本人のみ</span>';
+  return `<label class="payment-check"><input type="checkbox" data-paid-index="${index}" data-id="${event.id}" ${person.paid ? "checked" : ""}><span>${person.paid ? "支払済み" : `¥${yen(each)} 未払い`}</span></label>`;
+}
 function persist() {
-  if (guestMode) {
-    try {
-      localStorage.setItem(GUEST_STORE, JSON.stringify(state));
-      return true;
-    } catch (error) {
-      console.error("Guest workspace could not save browser storage", error);
-      notify("保存できませんでした。端末の空き容量をご確認ください。");
-      return false;
-    }
-  }
   if (SHARED_MODE) {
     if (!sharedTeam) {
       notify("共有チームに接続してから保存してください。");
@@ -865,6 +857,44 @@ function moneyForEvent(e) {
 function renderSettlement() {
   const el = $("#view-settlement");
   if (!el) return;
+  if (SHARED_MODE && guestMode) {
+    el.innerHTML =
+      heading(
+        "MEMBER ACCOUNT",
+        "自分の支払い",
+        "個人の支払い情報はメンバーアカウントで確認できます。",
+      ) +
+      '<section class="panel member-only-summary"><strong>メンバーとしてログインしてください</strong><p>ゲストでもイベントの閲覧・作成・編集・参加登録はできます。支払い状況は本人だけが確認・更新できます。</p><button class="btn btn-primary" id="settlementMemberLogin">メンバーログイン</button></section>';
+    $("#settlementMemberLogin").onclick = openAccountPanel;
+    return;
+  }
+  if (SHARED_MODE) {
+    const memberId = currentMemberId();
+    const myEvents = state.events
+      .map((event) => ({
+        event,
+        person: event.players.find((player) => player.userId === memberId),
+      }))
+      .filter(({ person }) => person);
+    const outstanding = myEvents.reduce(
+      (sum, { event, person }) =>
+        sum + (person.paid ? 0 : moneyForEvent(event).each),
+      0,
+    );
+    const paidTotal = myEvents.reduce(
+      (sum, { event, person }) =>
+        sum + (person.paid ? moneyForEvent(event).each : 0),
+      0,
+    );
+    el.innerHTML =
+      heading(
+        "MEMBER ACCOUNT",
+        "自分の支払い",
+        "自分が参加登録したイベントの支払い状況です。",
+      ) +
+      `<section class="finance-summary" aria-label="自分の支払い"><article class="finance-total"><span>支払済みの目安</span><strong>¥${yen(paidTotal)}</strong><small>${myEvents.filter(({ person }) => person.paid).length}件</small></article><article class="finance-total is-due"><span>未払いの目安</span><strong>¥${yen(outstanding)}</strong><small>${myEvents.filter(({ person }) => !person.paid).length}件</small></article></section><section class="panel finance-list-panel"><div class="panel-head finance-list-head"><div><h2 class="panel-title">参加イベント</h2><div class="panel-subtitle">支払い状況は自分の登録分のみ表示</div></div><span class="finance-count">${myEvents.length}</span></div>${myEvents.length ? `<div class="finance-list">${myEvents.map(({ event, person }) => `<button class="finance-row" data-open="${event.id}"><span class="finance-row-main"><strong>${esc(event.title)}</strong><small>${fmtDate(event.date, { month: "numeric", day: "numeric" })}</small></span><span class="finance-row-amount"><strong>¥${yen(moneyForEvent(event).each)}</strong><small>${person.paid ? "支払済み" : "未払い"}</small></span><span class="finance-row-arrow" aria-hidden="true">↗</span></button>`).join("")}</div>` : '<div class="finance-empty"><strong>自分の参加登録はまだありません</strong><p>イベント詳細から参加登録してください。</p></div>'}</section>`;
+    return;
+  }
   const events = state.events
     .filter((event) => event.expenses.length)
     .sort((a, b) => new Date(b.date) - new Date(a.date));
@@ -1145,18 +1175,40 @@ function openMemberModal(e, queued = false) {
       return notify("メンバーを選択するか、名前を入力してください");
     let added = 0,
       waitlisted = 0;
+    const memberId =
+      SHARED_MODE && !guestMode ? window.MFCShared.getSession()?.user?.id : "";
     const registered = new Set(
       [...e.players, ...e.waitlist].map((p) => p.name),
     );
     for (const name of unique) {
-      if (registered.has(name)) continue;
+      if (registered.has(name)) {
+        const existingPerson = [...e.players, ...e.waitlist].find(
+          (person) => person.name === name,
+        );
+        if (
+          memberId &&
+          name === state.currentUser &&
+          existingPerson &&
+          !existingPerson.userId
+        ) {
+          existingPerson.userId = memberId;
+          if (e.players.includes(existingPerson)) added++;
+          else waitlisted++;
+        }
+        continue;
+      }
       registered.add(name);
       state.teamMembers = [...new Set([...(state.teamMembers || []), name])];
+      const person = {
+        name,
+        paid: false,
+        ...(memberId && name === state.currentUser ? { userId: memberId } : {}),
+      };
       if (queued || e.players.length >= e.capacity) {
-        e.waitlist.push({ name, paid: false });
+        e.waitlist.push(person);
         waitlisted++;
       } else {
-        e.players.push({ name, paid: false });
+        e.players.push(person);
         added++;
       }
     }
@@ -1300,7 +1352,7 @@ function detail(e) {
     ? e.players
         .map(
           (p, i) =>
-            `<div class="member-row"><div class="person-avatar">${esc(initials(p.name))}</div><div class="person-name">${esc(p.name)}${p.name === e.organizer ? "<small>主催</small>" : ""}</div><label class="payment-check"><input type="checkbox" data-paid-index="${i}" data-id="${e.id}" ${p.paid ? "checked" : ""}><span>${p.paid ? "支払済み" : "¥" + yen(counts.each) + " 未払い"}</span></label><button class="row-action" title="参加キャンセル（次のキャンセル待ちを自動繰り上げ）" aria-label="${esc(p.name)}さんの参加をキャンセルして次の人を自動繰り上げ" data-action="remove-player" data-id="${e.id}" data-index="${i}">×</button></div>`,
+            `<div class="member-row"><div class="person-avatar">${esc(initials(p.name))}</div><div class="person-name">${esc(p.name)}${p.name === e.organizer ? "<small>主催</small>" : ""}</div>${paymentControlMarkup(e, p, i, counts.each)}<button class="row-action" title="参加キャンセル（次のキャンセル待ちを自動繰り上げ）" aria-label="${esc(p.name)}さんの参加をキャンセルして次の人を自動繰り上げ" data-action="remove-player" data-id="${e.id}" data-index="${i}">×</button></div>`,
         )
         .join("")
     : '<div class="roster-empty"><span>＋</span><div><strong>参加メンバーはまだいません</strong><p>参加登録からメンバーを追加できます。</p></div></div>';
@@ -1318,8 +1370,16 @@ function detail(e) {
         `<div class="payment-line"><span>${esc(x.label)}<small>${esc(x.payer)}が立替</small></span><strong>¥${yen(x.amount)}</strong></div>`,
     )
     .join("");
+  const ownPayment = e.players.find(
+    (person) => person.userId === currentMemberId(),
+  );
+  const paymentSummary = SHARED_MODE
+    ? ownPayment
+      ? `自分：${ownPayment.paid ? "支払済み" : "未払い"}`
+      : "自分の参加登録はありません"
+    : `${e.players.filter((person) => person.paid).length}/${e.players.length}人 支払い済み`;
   const sourceHref = safeHttpsUrl(e.source);
-  return `<div class="detail-layout"><div class="detail-main"><section class="detail-hero"><div class="detail-hero-top"><div class="eyebrow">${esc(e.type.toUpperCase())} <span class="hero-separator">/</span> EVENT DETAILS</div><div class="detail-statuses">${badge(status)}${e.sourceStatus && statusOf(e) !== "closed" ? externalStatusMarkup(e.sourceStatus) : ""}</div></div><h2>${esc(e.title)}</h2><div class="detail-location-row"><span>◷</span><strong>${fmtDate(e.date, { year: "numeric", month: "long", day: "numeric", weekday: "short" })}　${fmtTime(e.date)}〜</strong></div><div class="detail-location-row"><span>⌖</span><strong>${esc(e.venue)}</strong>${e.address ? `<small>${esc(e.address)}</small>` : ""}</div><div class="detail-summary-strip"><div><span>参加費</span><strong>${feeLabel(e)}</strong></div><div><span>参加人数</span><strong>${e.players.length}<i> / ${e.capacity}人</i></strong></div><div><span>開催最低人数</span><strong>${e.min}<i>人</i></strong></div><div><span>キャンセル待ち</span><strong>${e.waitlist.length}<i>人</i></strong></div></div><div class="detail-hero-actions"><span>${participationLabel}</span><div><button class="btn btn-light" data-action="edit" data-id="${e.id}">イベント情報を編集</button>${status === "done" ? "" : `<button class="btn btn-lime" data-action="join" data-id="${e.id}">${participationAction}</button>`}</div></div></section>${overviewMarkup(e)}<section class="panel detail-section member-panel"><div class="panel-head"><div><div class="detail-section-title"><span class="section-mark green">♧</span><div><h2 class="panel-title">参加メンバー <span class="muted">${e.players.length} / ${e.capacity}</span></h2><div class="panel-subtitle">${e.players.length}人参加</div></div></div></div><button class="btn btn-primary btn-sm" data-action="join" data-id="${e.id}">＋ メンバー追加</button></div><div class="detail-capacity"><div class="detail-capacity-track"><span style="width:${fill}%"></span></div><span>${e.players.length < e.min ? `開催まであと${e.min - e.players.length}人` : `定員まであと${Math.max(0, e.capacity - e.players.length)}人`}</span></div><div class="roster-list">${roster}</div></section><section class="panel detail-section"><div class="panel-head"><div class="detail-section-title"><span class="section-mark amber">⌛</span><div><h2 class="panel-title">キャンセル待ち <span class="muted">${e.waitlist.length}人</span></h2><div class="panel-subtitle">参加キャンセル時、先頭の人が自動で繰り上がります</div></div></div></div><div class="roster-list">${wait}</div></section><section class="panel detail-section"><div class="panel-head"><div class="detail-section-title"><span class="section-mark blue">⚑</span><div><h2 class="panel-title">試合結果</h2><div class="panel-subtitle">スコアを記録してチームの戦績を残す</div></div></div><button class="btn btn-light btn-sm" data-action="result" data-id="${e.id}">${e.result ? "結果を編集" : "結果を記録"}　＋</button></div>${e.result ? `<div class="result-row"><strong>${esc(TEAM_NAME)}</strong><b>${e.result.home}</b><span>—</span><b>${e.result.away}</b><strong>${esc(e.result.opponent || "対戦相手")}</strong></div>` : '<div class="section-empty-note">試合後にスコアを記録できます。</div>'}</section></div><aside class="detail-aside"><section class="panel detail-section"><div class="panel-head"><div class="detail-section-title"><span class="section-mark blue">🚃</span><div><h2 class="panel-title">アクセス</h2><div class="panel-subtitle">二子玉川駅からの移動目安</div></div></div></div>${routeInfo(e)}</section><section class="panel detail-section expense-panel"><div class="panel-head"><div class="detail-section-title"><span class="section-mark green">￥</span><div><h2 class="panel-title">会計・精算</h2><div class="panel-subtitle">合計 ¥${yen(counts.total)} <span>·</span> 1人 ¥${yen(counts.each)}</div></div></div><button class="add-expense" title="経費を追加" data-action="expense" data-id="${e.id}">＋</button></div>${expenseRows ? `<div class="expense-rows">${expenseRows}</div>` : '<div class="section-empty-note compact-empty">経費が登録されると、参加者ごとの金額を計算します。</div>'}<div class="expense-panel-foot"><span>${e.players.filter((p) => p.paid).length}/${e.players.length}人 支払い済み</span><button class="btn btn-soft btn-sm" data-action="toggle-all-paid" data-id="${e.id}">${e.players.every((p) => p.paid) ? "全員を未精算に" : "全員を精算済みに"}</button></div></section>${e.description ? `<section class="panel detail-section note-panel"><div class="detail-section-title"><span class="section-mark amber">☰</span><div><h2 class="panel-title">イベントメモ</h2></div></div><p class="small-note" style="white-space:pre-wrap">${esc(e.description)}</p></section>` : ""}${sourceHref ? `<a class="source-event-link" href="${esc(sourceHref)}" target="_blank" rel="noopener noreferrer"><span><small>ORIGINAL SOURCE</small><strong>大会ページを確認</strong></span><b>↗</b></a>` : ""}<div class="detail-local-note"><span>●</span>このイベントの情報はこのブラウザに保存されています。</div></aside></div>`;
+  return `<div class="detail-layout"><div class="detail-main"><section class="detail-hero"><div class="detail-hero-top"><div class="eyebrow">${esc(e.type.toUpperCase())} <span class="hero-separator">/</span> EVENT DETAILS</div><div class="detail-statuses">${badge(status)}${e.sourceStatus && statusOf(e) !== "closed" ? externalStatusMarkup(e.sourceStatus) : ""}</div></div><h2>${esc(e.title)}</h2><div class="detail-location-row"><span>◷</span><strong>${fmtDate(e.date, { year: "numeric", month: "long", day: "numeric", weekday: "short" })}　${fmtTime(e.date)}〜</strong></div><div class="detail-location-row"><span>⌖</span><strong>${esc(e.venue)}</strong>${e.address ? `<small>${esc(e.address)}</small>` : ""}</div><div class="detail-summary-strip"><div><span>参加費</span><strong>${feeLabel(e)}</strong></div><div><span>参加人数</span><strong>${e.players.length}<i> / ${e.capacity}人</i></strong></div><div><span>開催最低人数</span><strong>${e.min}<i>人</i></strong></div><div><span>キャンセル待ち</span><strong>${e.waitlist.length}<i>人</i></strong></div></div><div class="detail-hero-actions"><span>${participationLabel}</span><div><button class="btn btn-light" data-action="edit" data-id="${e.id}">イベント情報を編集</button>${status === "done" ? "" : `<button class="btn btn-lime" data-action="join" data-id="${e.id}">${participationAction}</button>`}</div></div></section>${overviewMarkup(e)}<section class="panel detail-section member-panel"><div class="panel-head"><div><div class="detail-section-title"><span class="section-mark green">♧</span><div><h2 class="panel-title">参加メンバー <span class="muted">${e.players.length} / ${e.capacity}</span></h2><div class="panel-subtitle">${e.players.length}人参加</div></div></div></div><button class="btn btn-primary btn-sm" data-action="join" data-id="${e.id}">＋ メンバー追加</button></div><div class="detail-capacity"><div class="detail-capacity-track"><span style="width:${fill}%"></span></div><span>${e.players.length < e.min ? `開催まであと${e.min - e.players.length}人` : `定員まであと${Math.max(0, e.capacity - e.players.length)}人`}</span></div><div class="roster-list">${roster}</div></section><section class="panel detail-section"><div class="panel-head"><div class="detail-section-title"><span class="section-mark amber">⌛</span><div><h2 class="panel-title">キャンセル待ち <span class="muted">${e.waitlist.length}人</span></h2><div class="panel-subtitle">参加キャンセル時、先頭の人が自動で繰り上がります</div></div></div></div><div class="roster-list">${wait}</div></section><section class="panel detail-section"><div class="panel-head"><div class="detail-section-title"><span class="section-mark blue">⚑</span><div><h2 class="panel-title">試合結果</h2><div class="panel-subtitle">スコアを記録してチームの戦績を残す</div></div></div><button class="btn btn-light btn-sm" data-action="result" data-id="${e.id}">${e.result ? "結果を編集" : "結果を記録"}　＋</button></div>${e.result ? `<div class="result-row"><strong>${esc(TEAM_NAME)}</strong><b>${e.result.home}</b><span>—</span><b>${e.result.away}</b><strong>${esc(e.result.opponent || "対戦相手")}</strong></div>` : '<div class="section-empty-note">試合後にスコアを記録できます。</div>'}</section></div><aside class="detail-aside"><section class="panel detail-section"><div class="panel-head"><div class="detail-section-title"><span class="section-mark blue">🚃</span><div><h2 class="panel-title">アクセス</h2><div class="panel-subtitle">二子玉川駅からの移動目安</div></div></div></div>${routeInfo(e)}</section><section class="panel detail-section expense-panel"><div class="panel-head"><div class="detail-section-title"><span class="section-mark green">￥</span><div><h2 class="panel-title">会計・精算</h2><div class="panel-subtitle">合計 ¥${yen(counts.total)} <span>·</span> 1人 ¥${yen(counts.each)}</div></div></div><button class="add-expense" title="経費を追加" data-action="expense" data-id="${e.id}">＋</button></div>${expenseRows ? `<div class="expense-rows">${expenseRows}</div>` : '<div class="section-empty-note compact-empty">経費が登録されると、参加者ごとの金額を計算します。</div>'}<div class="expense-panel-foot"><span>${paymentSummary}</span>${SHARED_MODE ? "" : `<button class="btn btn-soft btn-sm" data-action="toggle-all-paid" data-id="${e.id}">${e.players.every((p) => p.paid) ? "全員を未精算に" : "全員を精算済みに"}</button>`}</div></section>${e.description ? `<section class="panel detail-section note-panel"><div class="detail-section-title"><span class="section-mark amber">☰</span><div><h2 class="panel-title">イベントメモ</h2></div></div><p class="small-note" style="white-space:pre-wrap">${esc(e.description)}</p></section>` : ""}${sourceHref ? `<a class="source-event-link" href="${esc(sourceHref)}" target="_blank" rel="noopener noreferrer"><span><small>ORIGINAL SOURCE</small><strong>大会ページを確認</strong></span><b>↗</b></a>` : ""}<div class="detail-local-note"><span>●</span>${SHARED_MODE ? "イベント情報は全員に共有されています。" : "このイベントの情報はこのブラウザに保存されています。"}</div></aside></div>`;
 }
 function openDetail(id) {
   const e = eventById(id);
@@ -1434,6 +1494,12 @@ function resultModal(e) {
 function handleAction(el) {
   const action = el.dataset.action,
     e = eventById(el.dataset.id || selectedEvent);
+  if (
+    SHARED_MODE &&
+    guestMode &&
+    ["expense", "paid", "toggle-all-paid"].includes(action)
+  )
+    return notify("支払いの確認・更新はメンバーログインが必要です");
   if (action === "create") return createEvent();
   if (action === "create-practice") return createEvent({ type: "練習会" });
   if (action === "calendar-create")
@@ -1512,6 +1578,11 @@ document.addEventListener("change", (e) => {
   if (!event) return;
   const person = event.players[+input.dataset.paidIndex];
   if (!person) return;
+  if (SHARED_MODE && (guestMode || person.userId !== currentMemberId())) {
+    refreshDetail(event.id);
+    notify("自分の支払いだけ更新できます");
+    return;
+  }
   person.paid = input.checked;
   persist();
   refreshDetail(event.id);
@@ -1674,79 +1745,30 @@ function setSharedGateMessage(text, isError = false) {
   message.textContent = text;
   message.classList.toggle("is-error", isError);
 }
-function createGuestDemoState() {
-  return {
-    ...initial,
-    currentUser: "ゲスト",
-    teamMembers: ["ゲスト", "メンバーA", "メンバーB"],
-    events: [
-      {
-        id: "guest-demo-practice",
-        title: "ゲスト体験：チーム練習会",
-        type: "練習会",
-        date: new Date(Date.now() + 14 * 86400000).toISOString(),
-        venue: "ゲスト体験用会場（サンプル）",
-        address: "",
-        capacity: 12,
-        min: 4,
-        fee: 1000,
-        feeUnit: "人",
-        organizer: "ゲスト",
-        description:
-          "ゲストモードのサンプル予定です。作成・編集・参加登録・経費入力を自由に試せます。",
-        players: [
-          { name: "メンバーA", paid: false },
-          { name: "メンバーB", paid: true },
-        ],
-        waitlist: [],
-        expenses: [{ label: "会場利用料", amount: 8000, payer: "ゲスト" }],
-      },
-    ],
-  };
-}
-function activateGuestWorkspace(showNotice = true) {
-  guestMode = true;
+async function activateGuestWorkspace(showNotice = true) {
   try {
-    localStorage.setItem(GUEST_MODE_KEY, "1");
-  } catch {
-    // The session remains usable even when browser storage is unavailable.
+    if (!window.MFCShared.getSession()?.access_token)
+      await window.MFCShared.signInAnonymously();
+    guestMode = window.MFCShared.isAnonymous();
+    await enterSharedWorkspace();
+    if (showNotice)
+      notify("ゲストとして接続しました。イベント変更は全員に共有されます。");
+  } catch (error) {
+    showSharedAuthGate(`ゲスト接続に失敗しました: ${error.message}`);
   }
-  state = normalizeSharedPayload(guestData || createGuestDemoState(), "ゲスト");
-  guestData = state;
-  persist();
-  const gate = $("#sharedGate");
-  gate.hidden = true;
-  document.body.classList.remove("shared-gate-open");
-  document.body.classList.add("guest-workspace");
-  $("#storageLabel").textContent = "ゲスト · この端末のみ";
-  const teamLabel = document.querySelector(".team-card strong");
-  const breadcrumbTeam = document.querySelector(".breadcrumb-team");
-  const teamCaption = document.querySelector(".team-card small");
-  if (teamLabel) teamLabel.textContent = "ゲスト体験";
-  if (breadcrumbTeam) breadcrumbTeam.textContent = "ゲスト（端末のみ）";
-  if (teamCaption) teamCaption.textContent = "変更はこの端末に保存";
-  $("#accountButton").textContent = "G";
-  $("#accountButton").title = "ゲストモード・共有アカウント設定";
-  render();
-  if (showNotice)
-    notify("ゲストモードです。変更はこの端末だけに保存されます。");
 }
-function switchGuestToAccount() {
+async function switchGuestToAccount() {
+  await window.MFCShared.signOut();
   guestMode = false;
-  try {
-    localStorage.removeItem(GUEST_MODE_KEY);
-  } catch {
-    // Continue to the sign-in screen even when storage is unavailable.
-  }
   closeModal();
-  document.body.classList.remove("guest-workspace");
-  showSharedAuthGate("ログインすると共有チームに参加できます。");
+  document.body.classList.remove("shared-guest", "guest-workspace");
+  showSharedAuthGate("メンバーとしてログインしてください。");
 }
 function showSharedAuthGate(message = "") {
   const gate = $("#sharedGate");
   gate.hidden = false;
   document.body.classList.add("shared-gate-open");
-  gate.innerHTML = `<div class="shared-gate-card"><div class="eyebrow">MICKEY FOOTBALL CLUB · SHARED</div><div class="shared-gate-mark">MFC</div><h1>チームの予定を共有</h1><p class="shared-gate-intro">メールアドレスでログインして、メンバーと同じ予定・参加状況を使えます。</p><form id="sharedLoginForm" class="shared-auth-form"><label>メールアドレス<input class="form-input" id="sharedEmail" type="email" autocomplete="email" required placeholder="you@example.com"></label><label>パスワード<input class="form-input" id="sharedPassword" type="password" autocomplete="current-password" minlength="8" required placeholder="8文字以上"></label><label>新規登録時の表示名 <span>（任意）</span><input class="form-input" id="sharedDisplayName" autocomplete="name" maxlength="32" placeholder="例：健太"></label><div class="shared-auth-actions"><button class="btn btn-primary" type="submit">ログイン</button><button class="btn btn-light" type="button" id="sharedSignup">アカウント登録</button></div></form><div class="guest-mode-choice"><p>アカウント登録前に、サンプルデータで操作を試せます。</p><button class="btn btn-light" type="button" id="sharedGuestMode">ゲストとして試す</button><small>ゲストの変更はこの端末だけに保存され、共有チームには反映されません。</small></div><p id="sharedGateMessage" class="shared-gate-message" role="status">${esc(message)}</p><small class="shared-gate-footnote">共有チームへの参加・編集にはアカウントが必要です。</small></div>`;
+  gate.innerHTML = `<div class="shared-gate-card"><div class="eyebrow">MICKEY FOOTBALL CLUB · SHARED</div><div class="shared-gate-mark">MFC</div><h1>MICKEY FOOTBALL CLUB</h1><p class="shared-gate-intro">イベントの閲覧・作成・編集・ゲスト参加登録はログインなしで利用できます。メンバーログインは自分の支払いなどの個人機能に使います。</p><form id="sharedLoginForm" class="shared-auth-form"><label>メールアドレス<input class="form-input" id="sharedEmail" type="email" autocomplete="email" required placeholder="you@example.com"></label><label>パスワード<input class="form-input" id="sharedPassword" type="password" autocomplete="current-password" minlength="8" required placeholder="8文字以上"></label><label>新規登録時の表示名 <span>（任意）</span><input class="form-input" id="sharedDisplayName" autocomplete="name" maxlength="32" placeholder="例：健太"></label><div class="shared-auth-actions"><button class="btn btn-primary" type="submit">ログイン</button><button class="btn btn-light" type="button" id="sharedSignup">アカウント登録</button></div></form><div class="guest-mode-choice"><p>アカウントなしでイベントを閲覧・作成・編集し、ゲスト参加を登録できます。</p><button class="btn btn-light" type="button" id="sharedGuestMode">ゲストとして続ける</button><small>イベントへの変更はMickey Football Clubの共有データに反映されます。個人の支払い管理はメンバーログインが必要です。</small></div><p id="sharedGateMessage" class="shared-gate-message" role="status">${esc(message)}</p><small class="shared-gate-footnote">自分の支払い情報を確認・更新するには、メンバーアカウントでログインしてください。</small></div>`;
   $("#sharedGuestMode").onclick = () => activateGuestWorkspace();
   $("#sharedLoginForm").onsubmit = async (event) => {
     event.preventDefault();
@@ -1794,100 +1816,25 @@ function showSharedAuthGate(message = "") {
   };
   $("#sharedEmail").focus();
 }
-function showSharedTeamGate(message = "") {
-  const gate = $("#sharedGate");
-  const hasLegacy =
-    Array.isArray(localMigrationState?.events) &&
-    localMigrationState.events.length > 0;
-  gate.hidden = false;
-  document.body.classList.add("shared-gate-open");
-  gate.innerHTML = `<div class="shared-gate-card shared-team-gate"><div class="eyebrow">WORKSPACE SETUP</div><div class="shared-gate-mark">MFC</div><h1>チームに接続</h1><p class="shared-gate-intro">新しい共有チームを作るか、招待コードで既存のチームに参加します。</p><section class="shared-team-action"><h2>新しいチームを作成</h2><label>チーム名<input class="form-input" id="newTeamName" maxlength="80" value="Mickey Football Club"></label>${hasLegacy ? '<label class="shared-migration-choice"><input type="checkbox" id="migrateLocal" checked><span>この端末にある予定を共有チームへ移行する</span></label>' : ""}<button class="btn btn-primary" id="createSharedTeam">チームを作成</button></section><div class="shared-gate-divider"><span>または</span></div><section class="shared-team-action"><h2>招待コードで参加</h2><label>招待コード<input class="form-input" id="teamInviteCode" maxlength="32" autocomplete="off" placeholder="例：A1B2C3D4E5"></label>${hasLegacy ? '<label class="shared-migration-choice"><input type="checkbox" id="mergeLocal"><span>この端末の予定もチームに追加する</span></label>' : ""}<button class="btn btn-light" id="joinSharedTeam">チームに参加</button></section><p id="sharedGateMessage" class="shared-gate-message" role="status">${esc(message)}</p><button class="shared-signout" id="sharedSignOut">ログアウト</button></div>`;
-  $("#createSharedTeam").onclick = async () => {
-    const name = $("#newTeamName").value.trim();
-    if (!name)
-      return setSharedGateMessage("チーム名を入力してください。", true);
-    try {
-      const migrate = Boolean($("#migrateLocal")?.checked && hasLegacy);
-      const payload = migrate
-        ? normalizeSharedPayload(localMigrationState)
-        : normalizeSharedPayload({
-            ...initial,
-            teamMembers: [sharedDisplayName()],
-          });
-      const snapshot = await window.MFCShared.createTeam(name, payload);
-      applySharedSnapshot(snapshot);
-      if (migrate) {
-        localStorage.removeItem(STORE);
-        localMigrationState = null;
-      }
-    } catch (error) {
-      setSharedGateMessage(error.message, true);
-    }
-  };
-  $("#joinSharedTeam").onclick = async () => {
-    const code = $("#teamInviteCode").value.trim();
-    if (!code)
-      return setSharedGateMessage("招待コードを入力してください。", true);
-    try {
-      let snapshot = await window.MFCShared.joinTeam(code);
-      const mergeLocal = Boolean($("#mergeLocal")?.checked && hasLegacy);
-      if (mergeLocal) {
-        const localState = normalizeSharedPayload(localMigrationState);
-        const events = [...(snapshot.payload?.events || [])];
-        const keys = new Set(
-          events.flatMap((event) => [event.id, event.source].filter(Boolean)),
-        );
-        for (const event of localState.events) {
-          if (
-            !keys.has(event.id) &&
-            (!event.source || !keys.has(event.source))
-          ) {
-            events.push(event);
-            keys.add(event.id);
-            if (event.source) keys.add(event.source);
-          }
-        }
-        snapshot = {
-          ...snapshot,
-          payload: {
-            ...snapshot.payload,
-            events,
-            teamMembers: [
-              ...new Set([
-                ...(snapshot.payload?.teamMembers || []),
-                ...localState.teamMembers,
-              ]),
-            ],
-          },
-        };
-      }
-      applySharedSnapshot(snapshot);
-      if (mergeLocal) {
-        sharedClearLegacyOnSave = true;
-        persist();
-      }
-    } catch (error) {
-      setSharedGateMessage(error.message, true);
-    }
-  };
-  $("#sharedSignOut").onclick = async () => {
-    await window.MFCShared.signOut();
-    sharedTeam = null;
-    showSharedAuthGate("ログアウトしました。");
-  };
-}
 function applySharedSnapshot(snapshot, announce = false) {
   sharedTeam = snapshot;
+  guestMode = Boolean(window.MFCShared.isAnonymous());
   state = normalizeSharedPayload(snapshot.payload, sharedDisplayName());
   $("#sharedGate").hidden = true;
   document.body.classList.remove("shared-gate-open", "guest-workspace");
-  $("#storageLabel").textContent = `共有中 · ${snapshot.name}`;
+  if (guestMode) document.body.classList.add("shared-guest");
+  else document.body.classList.remove("shared-guest");
+  $("#storageLabel").textContent = guestMode
+    ? "ゲスト · 全員に共有"
+    : `共有中 · ${snapshot.name}`;
   const teamLabel = document.querySelector(".team-card strong");
   const breadcrumbTeam = document.querySelector(".breadcrumb-team");
   if (teamLabel) teamLabel.textContent = snapshot.name;
   if (breadcrumbTeam) breadcrumbTeam.textContent = snapshot.name;
   $("#accountButton").textContent = initials(sharedDisplayName());
-  $("#accountButton").title = `${snapshot.name} · 招待コードを表示`;
+  $("#accountButton").title = guestMode
+    ? "ゲストとして利用中 · メンバーログイン"
+    : `${snapshot.name} · メンバー設定`;
   render();
   if (announce) notify("他のメンバーの変更を同期しました");
   if (!sharedRefreshTimer) {
@@ -1919,18 +1866,11 @@ async function syncSharedState(silent = true) {
 }
 async function enterSharedWorkspace() {
   try {
-    const snapshot = await window.MFCShared.loadTeam();
-    if (snapshot) return applySharedSnapshot(snapshot);
-  } catch {
-    // New accounts have no selected workspace yet; continue to create/join.
+    const snapshot = await window.MFCShared.ensureClub();
+    applySharedSnapshot(snapshot);
+  } catch (error) {
+    showSharedAuthGate(`共有イベントを読み込めませんでした: ${error.message}`);
   }
-  if (!window.MFCShared.getSession()?.access_token) {
-    showSharedAuthGate(
-      "セッションが切れました。もう一度ログインしてください。",
-    );
-    return;
-  }
-  showSharedTeamGate();
 }
 async function initializeSharedMode() {
   $("#accountButton").onclick = openAccountPanel;
@@ -1938,54 +1878,44 @@ async function initializeSharedMode() {
     $("#storageLabel").textContent = "この端末に保存 · 共有未設定";
     return;
   }
-  if (guestMode) {
-    activateGuestWorkspace(false);
-    return;
-  }
-  $("#storageLabel").textContent = "共有に接続中…";
-  if (!window.MFCShared.getSession()?.access_token) return showSharedAuthGate();
+  $("#storageLabel").textContent = "共有イベントを読み込み中…";
+  if (!window.MFCShared.getSession()?.access_token)
+    return activateGuestWorkspace(false);
+  guestMode = window.MFCShared.isAnonymous();
   await enterSharedWorkspace();
 }
 function openAccountPanel() {
   if (guestMode) {
     openModal(
-      "ゲストモード",
-      "ゲスト体験",
-      '<div class="shared-settings-copy"><p>現在の変更はこの端末のブラウザにのみ保存されています。共有チームには反映されません。</p><p>共有チームの予定を見る・編集するには、アカウントでログインしてください。</p></div>',
-      '<button class="btn btn-light" data-close>このまま使う</button><button class="btn btn-primary" id="guestSwitchToAccount">ログイン・共有に切り替える</button>',
+      "ゲストとして利用中",
+      "MICKEY FOOTBALL CLUB · 共有データ",
+      '<div class="shared-settings-copy"><p>ゲストでもイベントの作成・編集・参加登録ができ、変更はメンバー全員に共有されます。</p><p>自分の支払い情報やメールリマインドなど、個人向け機能を使う場合はメンバーとしてログインしてください。</p></div>',
+      '<button class="btn btn-light" data-close>閉じる</button><button class="btn btn-primary" id="guestSwitchToAccount">メンバーとしてログイン</button>',
     );
     $("#guestSwitchToAccount").onclick = switchGuestToAccount;
     return;
   }
   if (!SHARED_MODE) {
     openModal(
-      "チーム共有を設定",
-      "複数人で同じデータを使うには、共有データベースを有効にします。",
-      '<div class="shared-settings-copy"><p>Supabaseプロジェクトとデータベース設定を一度行うと、メンバーはメールアドレスと招待コードで共有できます。</p><ol><li>READMEの「共有モードを有効にする」を参照</li><li>supabase/schema.sqlを実行</li><li>supabase-config.jsにProject URLとanon keyを設定</li></ol><p>この画面のデータは現在、この端末のブラウザに保存されています。</p></div>',
-      `<button class="btn btn-light" data-close>閉じる</button>`,
+      "共有モードの設定",
+      "MICKEY FOOTBALL CLUBの共有データベース",
+      '<div class="shared-settings-copy"><p>共有利用にはSupabase設定が必要です。</p><ol><li>READMEの共有設定手順を確認</li><li>supabase/schema.sqlとゲスト共有用SQLを実行</li><li>supabase-config.jsにProject URLとanon keyを設定</li></ol><p>現在のデータはこの端末のみに保存されています。</p></div>',
+      '<button class="btn btn-light" data-close>閉じる</button>',
     );
     return;
   }
-  if (!sharedTeam) return showSharedAuthGate();
   openModal(
-    "共有チーム",
-    sharedTeam.name,
-    `<div class="shared-team-info"><p>この招待コードをチームメンバーに共有してください。</p><div class="shared-invite-code"><strong>${esc(sharedTeam.inviteCode)}</strong><button class="btn btn-light btn-sm" id="copyInviteCode">コピー</button></div><small>アカウント: ${esc(window.MFCShared.getSession()?.user?.email || "")}</small></div>`,
-    `<button class="btn btn-light" data-close>閉じる</button><button class="btn btn-soft" id="sharedLogout">ログアウト</button>`,
+    "メンバーアカウント",
+    sharedTeam?.name || TEAM_NAME,
+    `<div class="shared-team-info"><p>メンバーとしてログイン中です。参加登録と自分の支払いを管理できます。</p><small>アカウント: ${esc(window.MFCShared.getSession()?.user?.email || "")}</small></div>`,
+    '<button class="btn btn-light" data-close>閉じる</button><button class="btn btn-soft" id="sharedLogout">ゲストに切り替える</button>',
   );
-  $("#copyInviteCode").onclick = async () => {
-    try {
-      await navigator.clipboard.writeText(sharedTeam.inviteCode);
-      notify("招待コードをコピーしました");
-    } catch {
-      notify(`招待コード: ${sharedTeam.inviteCode}`);
-    }
-  };
   $("#sharedLogout").onclick = async () => {
-    await window.MFCShared.signOut();
     closeModal();
+    await window.MFCShared.signOut();
     sharedTeam = null;
-    showSharedAuthGate("ログアウトしました。");
+    guestMode = false;
+    await activateGuestWorkspace(false);
   };
 }
 

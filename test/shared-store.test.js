@@ -43,12 +43,11 @@ test("shared store authenticates and writes payload through revisioned RPC only"
         user: { id: "user-1", email: "member@example.com" },
       });
     }
-    if (String(url).endsWith("/rpc/create_team")) {
+    if (String(url).endsWith("/rpc/get_or_create_club")) {
       return jsonResponse({
         id: "team-1",
-        name: "Mickey Football Club",
-        inviteCode: "ABCDE12345",
-        payload: JSON.parse(options.body).p_payload,
+        name: "MICKEY FOOTBALL CLUB",
+        payload: { events: [] },
         revision: 0,
       });
     }
@@ -62,7 +61,7 @@ test("shared store authenticates and writes payload through revisioned RPC only"
   assert.equal(shared.isConfigured(), true);
   await shared.signIn("member@example.com", "password123");
   const payload = { events: [{ id: "e1", title: "共有予定" }] };
-  const team = await shared.createTeam("Mickey Football Club", payload);
+  const team = await shared.ensureClub();
   assert.equal(team.id, "team-1");
   const saved = await shared.saveTeamState(payload);
   assert.equal(saved.revision, 1);
@@ -88,11 +87,10 @@ test("shared store reports a revision conflict without overwriting local app dat
         user: { id: "user-1", email: "member@example.com" },
       });
     }
-    if (String(url).endsWith("/rpc/get_team_snapshot")) {
+    if (String(url).endsWith("/rpc/get_or_create_club")) {
       return jsonResponse({
         id: "team-1",
-        name: "Mickey Football Club",
-        inviteCode: "ABCDE12345",
+        name: "MICKEY FOOTBALL CLUB",
         payload: { events: [] },
         revision: 5,
       });
@@ -110,5 +108,46 @@ test("shared store reports a revision conflict without overwriting local app dat
     /STATE_CONFLICT/,
   );
   assert.equal(dom.window.localStorage.getItem("playbook_mvp_v1"), null);
+  dom.window.close();
+});
+
+test("guest signs in anonymously and loads the single fixed club workspace", async () => {
+  const calls = [];
+  const dom = boot(async (url, options = {}) => {
+    calls.push({ url: String(url), options });
+    if (String(url).endsWith("/auth/v1/signup")) {
+      return jsonResponse({
+        access_token: "guest-jwt",
+        refresh_token: "guest-refresh",
+        user: {
+          id: "guest-1",
+          is_anonymous: true,
+          user_metadata: { full_name: "ゲスト" },
+        },
+      });
+    }
+    if (String(url).endsWith("/rpc/get_or_create_club")) {
+      return jsonResponse({
+        id: "fixed-club",
+        name: "MICKEY FOOTBALL CLUB",
+        payload: { events: [] },
+        revision: 0,
+      });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  const shared = dom.window.MFCShared;
+  await shared.signInAnonymously();
+  assert.equal(shared.isAnonymous(), true);
+  const club = await shared.ensureClub();
+  assert.equal(club.id, "fixed-club");
+  assert.equal(club.name, "MICKEY FOOTBALL CLUB");
+  assert.deepEqual(JSON.parse(calls[0].options.body), {
+    data: { full_name: "ゲスト" },
+  });
+  assert.equal(
+    dom.window.localStorage.getItem("mfc_active_team_v1"),
+    "fixed-club",
+  );
   dom.window.close();
 });
