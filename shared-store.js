@@ -130,6 +130,23 @@
     return value;
   }
 
+  async function signInAnonymously() {
+    const value = await authRequest("signup", {
+      data: { full_name: "ゲスト" },
+    });
+    if (!value.access_token)
+      throw new Error("ゲストセッションを開始できませんでした。");
+    saveSession(value);
+    return value;
+  }
+
+  function isAnonymous() {
+    return Boolean(
+      session?.user?.is_anonymous ||
+      session?.user?.app_metadata?.provider === "anonymous",
+    );
+  }
+
   async function signOut() {
     try {
       if (session?.access_token) {
@@ -155,9 +172,8 @@
     return team;
   }
 
-  async function loadTeam(id = teamId) {
-    if (!id) return null;
-    const value = await rpc("get_team_snapshot", { p_team_id: id });
+  async function ensureClub() {
+    const value = await rpc("get_or_create_club", {});
     team = value;
     teamId = value.id;
     revision = Number(value.revision) || 0;
@@ -165,25 +181,8 @@
     return value;
   }
 
-  async function createTeam(name, payload) {
-    const value = await rpc("create_team", {
-      p_name: name,
-      p_payload: payload,
-    });
-    team = value;
-    teamId = value.id;
-    revision = Number(value.revision) || 0;
-    localStorage.setItem(teamKey, teamId);
-    return value;
-  }
-
-  async function joinTeam(inviteCode) {
-    const value = await rpc("join_team", { p_invite_code: inviteCode.trim() });
-    team = value;
-    teamId = value.id;
-    revision = Number(value.revision) || 0;
-    localStorage.setItem(teamKey, teamId);
-    return value;
+  async function loadTeam() {
+    return ensureClub();
   }
 
   async function saveTeamState(payload) {
@@ -204,10 +203,11 @@
     getActiveTeam,
     signUp,
     signIn,
+    signInAnonymously,
+    isAnonymous,
     signOut,
+    ensureClub,
     loadTeam,
-    createTeam,
-    joinTeam,
     saveTeamState,
   };
 })();
