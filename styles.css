@@ -2814,3 +2814,28 @@ body {
     flex-basis: auto;
   }
 }
+
+/* Tournament venue history map */
+.venue-map-panel { overflow: hidden; }
+.venue-map-summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 20px 22px; }
+.venue-map-summary > strong { color: var(--red, #bf0000); font-size: 1.6rem; }
+.venue-map-summary > strong small { margin-left: 8px; color: #686868; font-size: .82rem; font-weight: 500; }
+.venue-map-canvas { width: 100%; height: min(58vh, 520px); min-height: 320px; background: #edf1ea; border-block: 1px solid #e6e8e4; z-index: 0; }
+.venue-map-empty { display: grid; width: 100%; height: 100%; min-height: 260px; place-items: center; color: #686868; text-align: center; padding: 24px; }
+.venue-map-attribution { margin: 8px 18px; color: #767676; font-size: .72rem; text-align: right; }
+.venue-map-list { display: grid; }
+.venue-map-row { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 16px 20px; border-top: 1px solid #ececea; }
+.venue-map-pin { display: grid; width: 36px; height: 36px; place-items: center; border-radius: 50%; background: #fff0ef; color: #bf0000; font-size: 1.25rem; }
+.venue-map-row strong { display: block; }
+.venue-map-row p { margin: 4px 0; color: #454545; font-size: .88rem; }
+.venue-map-row small { color: #747474; }
+.tournament-source-description { margin-top: 16px; padding: 14px 16px; border-radius: 10px; background: #faf8f4; }
+.tournament-source-description summary { cursor: pointer; color: #523e14; font-weight: 700; }
+.tournament-source-description p { margin: 12px 0 0; color: #4f4d49; font-size: .9rem; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tournament-overview > .small-note { margin: 12px 0 0; }
+@media (max-width: 600px) {
+  .venue-map-summary { align-items: flex-start; flex-direction: column; }
+  .venue-map-canvas { height: 380px; min-height: 280px; }
+  .venue-map-row { grid-template-columns: 34px minmax(0, 1fr); padding: 14px; }
+  .venue-map-row > button { grid-column: 2; justify-self: start; }
+}

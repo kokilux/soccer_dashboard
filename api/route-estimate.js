@@ -2,6 +2,7 @@ const ORIGIN = [139.6267, 35.6114]; // Futako-Tamagawa Station (lon, lat)
 const TIMEOUT_MS = 8000;
 const CACHE_TTL = 6 * 60 * 60 * 1000;
 const CACHE = new Map();
+const GEOCODE_CACHE = new Map();
 const REQUESTS = new Map();
 
 function parseRouteResponse(json) {
@@ -49,6 +50,56 @@ async function getJson(url, timeout = TIMEOUT_MS) {
   return response.json();
 }
 
+async function geocodeVenue(destination) {
+  const query = String(destination || "")
+    .trim()
+    .slice(0, 300);
+  if (!query) {
+    const error = new Error("会場名または住所が必要です。");
+    error.statusCode = 400;
+    throw error;
+  }
+  const key = query.toLocaleLowerCase("ja-JP");
+  const cached = GEOCODE_CACHE.get(key);
+  if (cached && Date.now() - cached.at < CACHE_TTL) return cached.result;
+
+  const geocodeUrl = new URL("https://photon.komoot.io/api/");
+  geocodeUrl.search = new URLSearchParams({
+    q: query,
+    limit: "1",
+    lang: "ja",
+    lat: "35.6114",
+    lon: "139.6267",
+    zoom: "8",
+  }).toString();
+  const geocoded = await getJson(geocodeUrl);
+  const feature = geocoded?.features?.[0];
+  const coordinates = feature?.geometry?.coordinates;
+  if (
+    !Array.isArray(coordinates) ||
+    coordinates.length < 2 ||
+    !coordinates.every(Number.isFinite) ||
+    coordinates[1] < 20 ||
+    coordinates[1] > 46 ||
+    coordinates[0] < 122 ||
+    coordinates[0] > 154
+  ) {
+    const error = new Error(
+      "会場の位置を特定できませんでした。住所を入力して再度お試しください。",
+    );
+    error.statusCode = 404;
+    throw error;
+  }
+  const result = {
+    latitude: coordinates[1],
+    longitude: coordinates[0],
+    label: String(feature.properties?.name || query).slice(0, 160),
+    provider: "OpenStreetMap",
+  };
+  GEOCODE_CACHE.set(key, { at: Date.now(), result });
+  return result;
+}
+
 async function estimate(destination) {
   const query = String(destination || "")
     .trim()
@@ -62,29 +113,8 @@ async function estimate(destination) {
   const cached = CACHE.get(key);
   if (cached && Date.now() - cached.at < CACHE_TTL) return cached.result;
 
-  const geocodeUrl = new URL("https://photon.komoot.io/api/");
-  geocodeUrl.search = new URLSearchParams({
-    q: query,
-    limit: "1",
-    lang: "ja",
-    lat: "35.6114",
-    lon: "139.6267",
-    zoom: "8",
-  }).toString();
-  const geocoded = await getJson(geocodeUrl);
-  const coordinates = geocoded?.features?.[0]?.geometry?.coordinates;
-  if (
-    !Array.isArray(coordinates) ||
-    coordinates.length < 2 ||
-    !coordinates.every(Number.isFinite)
-  ) {
-    const error = new Error(
-      "会場の位置を特定できませんでした。住所を入力して再度お試しください。",
-    );
-    error.statusCode = 404;
-    throw error;
-  }
-  const routeUrl = `https://routing.openstreetmap.de/routed-car/route/v1/driving/${ORIGIN.join(",")};${coordinates[0]},${coordinates[1]}?overview=false`;
+  const location = await geocodeVenue(query);
+  const routeUrl = `https://routing.openstreetmap.de/routed-car/route/v1/driving/${ORIGIN.join(",")};${location.longitude},${location.latitude}?overview=false`;
   const routeData = await getJson(routeUrl);
   const parsed = parseRouteResponse(routeData);
   if (!parsed) {
@@ -130,3 +160,5 @@ async function handler(req, res) {
 
 module.exports = handler;
 module.exports.parseRouteResponse = parseRouteResponse;
+module.exports.geocodeVenue = geocodeVenue;
+module.exports.rateAllowed = rateAllowed;
