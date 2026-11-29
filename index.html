@@ -4,7 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#bf0000" />
-  <title>PLAYBOOK — フットサル運営</title>
+  <meta name="description" content="PLAYBOOK — チームのイベント、参加者、会計をシンプルに管理。" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>PLAYBOOK — チーム運営</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -17,6 +19,7 @@
       <div class="side-label">WORKSPACE</div>
       <nav class="nav-list" aria-label="メインナビゲーション">
         <button class="nav-item active" data-view="dashboard"><span class="nav-icon">▦</span>ダッシュボード</button>
+        <button class="nav-item" data-view="calendar"><span class="nav-icon">▣</span>カレンダー</button>
         <button class="nav-item" data-view="events"><span class="nav-icon">◷</span>イベント管理<span class="nav-count" id="eventCount">0</span></button>
         <button class="nav-item" data-view="tournaments"><span class="nav-icon">⌕</span>大会を探す</button>
         <button class="nav-item" data-view="settlement"><span class="nav-icon">↗</span>会計・精算</button>
@@ -30,6 +33,7 @@
       <header class="topbar"><button class="mobile-menu" id="mobileMenu" aria-label="メニュー">☰</button><div class="breadcrumb">FC みどり <span>/</span> <b id="crumb">ダッシュボード</b></div><div class="top-actions"><span class="today-label" id="todayLabel"></span><button class="avatar" title="プロフィール">K</button></div></header>
       <section class="page-wrap">
         <div id="view-dashboard" class="view active"></div>
+        <div id="view-calendar" class="view"></div>
         <div id="view-events" class="view"></div>
         <div id="view-tournaments" class="view"></div>
         <div id="view-settlement" class="view"></div>
