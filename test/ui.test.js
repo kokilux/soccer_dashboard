@@ -146,9 +146,7 @@ test("guest mode joins the shared club and can create shared events without memb
   assert.equal(document.querySelector("#joinSharedTeam"), null);
   assert.equal(document.querySelector("#storageLabel"), null);
 
-  document
-    .querySelector(".home-welcome [data-action='create-practice']")
-    .click();
+  document.querySelector(".home-welcome [data-action='create']").click();
   document.querySelector("#eventForm [name='title']").value = "ゲスト作成予定";
   document.querySelector("#eventForm [name='venue']").value = "練習会場";
   document.querySelector("#saveEvent").click();
@@ -442,6 +440,12 @@ test("signed-in member gets a self-registration CTA that registers their account
   dom.window.eval(script);
   await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
   const document = dom.window.document;
+  assert.match(
+    document.querySelector(
+      "#dashboardEvents [data-open='self-join'] .member-registration-badge",
+    ).textContent,
+    /未登録/,
+  );
   document.querySelector("#dashboardEvents [data-open='self-join']").click();
   const actions = document.querySelectorAll("#modalRoot [data-action='join']");
   assert.equal(actions.length, 2);
@@ -458,6 +462,12 @@ test("signed-in member gets a self-registration CTA that registers their account
     { name: "MFC Member", userId: "member-self", paid: false },
   ]);
   assert.match(document.querySelector("#modalRoot").textContent, /MFC Member/);
+  assert.match(
+    document.querySelector(
+      "#dashboardEvents [data-open='self-join'] .member-registration-badge",
+    ).textContent,
+    /参加登録済み/,
+  );
   dom.window.close();
 });
 
@@ -499,7 +509,7 @@ test("falls back to member sign-in if Supabase anonymous auth is disabled", asyn
 test("primary create-event button opens the creation dialog", () => {
   const dom = boot();
   const button = dom.window.document.querySelector(
-    ".home-welcome [data-action='create-practice']",
+    ".home-welcome [data-action='create']",
   );
   assert.ok(button);
   button.click();
@@ -547,7 +557,7 @@ test("modal owns initial focus, closes on Escape, and restores focus", () => {
   const dom = boot();
   const document = dom.window.document;
   const trigger = document.querySelector(
-    ".home-welcome [data-action='create-practice']",
+    ".home-welcome [data-action='create']",
   );
   trigger.focus();
   trigger.click();
@@ -622,9 +632,7 @@ test("calendar tournament dates show the event name and venue", () => {
 test("creating an event saves it and immediately updates the management view", () => {
   const dom = boot();
   const document = dom.window.document;
-  document
-    .querySelector(".home-welcome [data-action='create-practice']")
-    .click();
+  document.querySelector(".home-welcome [data-action='create']").click();
   document.querySelector("#eventForm [name='title']").value = "夜のフットサル";
   document.querySelector("#eventForm [name='venue']").value =
     "世田谷スポーツセンター";
@@ -640,11 +648,11 @@ test("creating an event saves it and immediately updates the management view", (
   dom.window.close();
 });
 
-test("supports dedicated practice creation and structured tournament overview fields", async () => {
+test("one event creation flow supports practices and structured tournaments", async () => {
   const practiceDom = boot();
   const practiceDocument = practiceDom.window.document;
   practiceDocument.querySelector("[data-view='dashboard']").click();
-  practiceDocument.querySelector("[data-action='create-practice']").click();
+  practiceDocument.querySelector("[data-action='create']").click();
   assert.equal(
     practiceDocument.querySelector("#eventForm [name='type']").value,
     "練習会",
@@ -676,7 +684,14 @@ test("supports dedicated practice creation and structured tournament overview fi
     json: async () => ({ route: { durationMinutes: 18, distanceKm: 9 } }),
   });
   tournamentDocument.querySelector("[data-view='dashboard']").click();
-  tournamentDocument.querySelector("[data-action='add-tournament']").click();
+  tournamentDocument.querySelector("[data-action='create']").click();
+  const typeSelect = tournamentDocument.querySelector(
+    "#eventForm [name='type']",
+  );
+  typeSelect.value = "大会";
+  typeSelect.dispatchEvent(
+    new tournamentDom.window.Event("change", { bubbles: true }),
+  );
   tournamentDocument.querySelector("#eventForm [name='title']").value =
     "週末ソサイチ大会";
   tournamentDocument.querySelector("#eventForm [name='venue']").value =
@@ -697,9 +712,8 @@ test("supports dedicated practice creation and structured tournament overview fi
   ).value = "キックターゲット景品";
   tournamentDocument.querySelector("#eventForm [name='overviewSpikes']").value =
     "使用可";
-  const typeSelect = tournamentDocument.querySelector(
-    "#eventForm [name='type']",
-  );
+  tournamentDocument.querySelector("#eventForm [name='description']").value =
+    "集合は開始15分前";
   typeSelect.value = "練習会";
   typeSelect.dispatchEvent(
     new tournamentDom.window.Event("change", { bubbles: true }),
@@ -737,6 +751,12 @@ test("supports dedicated practice creation and structured tournament overview fi
     tournamentDocument.querySelector("#modalRoot").textContent,
     /大会概要/,
   );
+  const eventNote = tournamentDocument.querySelector("#modalRoot .note-panel");
+  assert.ok(eventNote);
+  assert.equal(eventNote.open, false);
+  eventNote.querySelector("summary").click();
+  assert.equal(eventNote.open, true);
+  assert.match(eventNote.textContent, /集合は開始15分前/);
   assert.match(
     tournamentDocument.querySelector("#modalRoot").textContent,
     /キックターゲット景品/,
@@ -760,9 +780,7 @@ test("editing an event refreshes both its saved card and selected detail", async
       },
     }),
   });
-  document
-    .querySelector(".home-welcome [data-action='create-practice']")
-    .click();
+  document.querySelector(".home-welcome [data-action='create']").click();
   document.querySelector("#eventForm [name='title']").value =
     "編集前のイベント";
   document.querySelector("#eventForm [name='venue']").value =
@@ -785,6 +803,70 @@ test("editing an event refreshes both its saved card and selected detail", async
   );
   const stored = JSON.parse(dom.window.localStorage.getItem("playbook_mvp_v1"));
   assert.ok(stored.events.some((event) => event.title === "編集後のイベント"));
+  dom.window.close();
+});
+
+test("tournament details show an overview section even before details are filled in", () => {
+  const dom = boot({
+    events: [
+      {
+        id: "overview-empty",
+        title: "概要未入力大会",
+        type: "大会",
+        date: "2027-02-20T10:00:00+09:00",
+        venue: "大会会場",
+        capacity: 12,
+        min: 8,
+        fee: 0,
+        feeUnit: "人",
+        players: [],
+        waitlist: [],
+        expenses: [],
+      },
+    ],
+  });
+  const document = dom.window.document;
+  document
+    .querySelector("#dashboardEvents [data-open='overview-empty']")
+    .click();
+  const overview = document.querySelector("#modalRoot .tournament-overview");
+  assert.ok(overview);
+  assert.match(overview.textContent, /大会概要はまだ登録されていません/);
+  dom.window.close();
+});
+
+test("event creation entry points use one label and tournament browsing has no manual-entry action", () => {
+  const dom = boot();
+  const document = dom.window.document;
+  const dashboardCreate = document.querySelectorAll(
+    "#view-dashboard [data-action='create']",
+  );
+  assert.equal(dashboardCreate.length, 1);
+  assert.match(dashboardCreate[0].textContent, /イベントを作成/);
+  assert.equal(
+    document.querySelectorAll(
+      "#view-dashboard [data-action='create-practice'], #view-dashboard [data-action='add-tournament']",
+    ).length,
+    0,
+  );
+  document.querySelector("[data-view='calendar']").click();
+  assert.match(
+    document.querySelector("#view-calendar [data-action='create']").textContent,
+    /イベントを作成/,
+  );
+  assert.match(
+    document.querySelector("#view-calendar .calendar-empty button").textContent,
+    /イベントを作成/,
+  );
+  document.querySelector("[data-view='tournaments']").click();
+  assert.equal(
+    document.querySelector("#view-tournaments [data-action='add-tournament']"),
+    null,
+  );
+  assert.doesNotMatch(
+    document.querySelector("#view-tournaments").textContent,
+    /手入力/,
+  );
   dom.window.close();
 });
 
@@ -890,9 +972,7 @@ test("participant fees automatically become shared settlement entries and update
 test("rejects an event whose minimum attendance exceeds capacity", () => {
   const dom = boot();
   const document = dom.window.document;
-  document
-    .querySelector(".home-welcome [data-action='create-practice']")
-    .click();
+  document.querySelector(".home-welcome [data-action='create']").click();
   const form = document.querySelector("#eventForm");
   form.elements.title.value = "参加人数が成立しないイベント";
   form.elements.venue.value = "世田谷スポーツセンター";
@@ -916,9 +996,7 @@ test("keeps the creation form open and does not claim success when storage fails
       throw new dom.window.DOMException("Quota exceeded", "QuotaExceededError");
     },
   });
-  document
-    .querySelector(".home-welcome [data-action='create-practice']")
-    .click();
+  document.querySelector(".home-welcome [data-action='create']").click();
   document.querySelector("#eventForm [name='title']").value = "未保存イベント";
   document.querySelector("#eventForm [name='venue']").value = "会場";
   document.querySelector("#saveEvent").click();

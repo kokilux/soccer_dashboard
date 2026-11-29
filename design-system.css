@@ -3034,3 +3034,135 @@ label {
   transform: none;
   box-shadow: none;
 }
+
+/* Self-registration and tournament participation cues */
+.member-registration-badge {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  min-height: 21px;
+  padding: 3px 7px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 8px;
+  font-weight: 750;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.member-registration-badge.is-registered {
+  border-color: #c4e5d2;
+  background: #effaf3;
+  color: #187343;
+}
+.member-registration-badge.is-waitlisted {
+  border-color: #f0ddb5;
+  background: #fff8e9;
+  color: #8b6418;
+}
+.member-registration-badge.is-not-registered {
+  border-color: #e4e6e9;
+  background: #f6f7f8;
+  color: #6c737d;
+}
+.calendar-day-member-state {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  width: fit-content;
+  max-width: 100%;
+  padding: 1px 3px;
+  border-radius: 3px;
+  color: #626a73;
+  font-size: 6px;
+  font-style: normal;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.calendar-day-member-state.is-registered {
+  background: #e9f7ee;
+  color: #176c3d;
+}
+.calendar-day-member-state.is-waitlisted {
+  background: #fff3d9;
+  color: #805b12;
+}
+.calendar-day-member-state.is-not-registered {
+  background: #f0f1f3;
+  color: #636b75;
+}
+.event-card-chips .member-registration-badge {
+  margin-left: auto;
+}
+
+/* Event memos stay collapsed until the user opens them */
+.note-panel {
+  padding: 0;
+  overflow: hidden;
+}
+.event-note-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 54px;
+  padding: 12px 16px;
+  color: #303640;
+  cursor: pointer;
+  list-style: none;
+}
+.event-note-summary::-webkit-details-marker {
+  display: none;
+}
+.event-note-summary::marker {
+  content: "";
+}
+.event-note-summary .section-mark {
+  flex: none;
+}
+.event-note-summary strong {
+  font-size: 12px;
+}
+.event-note-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  color: #727983;
+  font-size: 9px;
+}
+.event-note-toggle::after {
+  color: #bf0000;
+  content: "＋";
+  font-size: 14px;
+  font-weight: 700;
+}
+.note-panel[open] .event-note-toggle::after {
+  content: "−";
+}
+.note-open {
+  display: none;
+}
+.note-panel[open] .note-closed {
+  display: none;
+}
+.note-panel[open] .note-open {
+  display: inline;
+}
+.event-note-content {
+  margin: 0 16px 16px;
+  padding: 13px 14px;
+  border-radius: 9px;
+  background: #f8f8f9;
+  color: #535a64;
+  font-size: 11px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+}
+@media (max-width: 580px) {
+  .event-note-summary {
+    min-height: 50px;
+    padding: 10px 12px;
+  }
+  .event-note-content {
+    margin: 0 12px 12px;
+  }
+}
