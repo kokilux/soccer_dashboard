@@ -69,8 +69,8 @@ test("uses consistent, accessible app navigation and Rakuten-red mobile tab bar"
   const dom = boot();
   const document = dom.window.document;
   const navigation = document.querySelectorAll(".nav-list .nav-item");
-  assert.equal(navigation.length, 5);
-  assert.equal(document.querySelectorAll(".nav-icon svg").length, 5);
+  assert.equal(navigation.length, 6);
+  assert.equal(document.querySelectorAll(".nav-icon svg").length, 6);
   assert.ok(
     [...navigation].every((item) =>
       item.querySelector(".nav-icon[aria-hidden='true']"),
@@ -79,7 +79,7 @@ test("uses consistent, accessible app navigation and Rakuten-red mobile tab bar"
   assert.ok(styles.includes("--rakuten-red: #bf0000;"));
   assert.ok(styles.includes("inset: auto 0 0;"));
   assert.ok(
-    styles.includes("grid-template-columns: repeat(5, minmax(0, 1fr));"),
+    styles.includes("grid-template-columns: repeat(6, minmax(0, 1fr));"),
   );
   dom.window.close();
 });
@@ -1309,5 +1309,76 @@ test("map pin popup shows only the venue name", async () => {
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.ok(popups.includes("<strong>あおばスカイフィールド</strong>"));
   assert.ok(popups.every((popup) => !popup.includes("大会タイトルは表示しない")));
+  dom.window.close();
+});
+
+test("archives expired tournaments instead of showing them in the dashboard", () => {
+  const dom = boot({
+    currentUser: "メンバー",
+    events: [
+      {
+        id: "past-tournament",
+        title: "昨年のカップ戦",
+        type: "大会",
+        date: "2025-08-10T09:00:00+09:00",
+        venue: "過去の会場",
+        capacity: 12,
+        min: 1,
+        fee: 0,
+        feeUnit: "人",
+        players: [{ name: "参加者", paid: true }],
+        waitlist: [],
+        expenses: [],
+        description: "結果と要項を保存した過去大会メモ",
+      },
+      {
+        id: "future-tournament",
+        title: "来月の大会",
+        type: "大会",
+        date: "2027-01-10T09:00:00+09:00",
+        venue: "次の会場",
+        capacity: 12,
+        min: 1,
+        fee: 0,
+        feeUnit: "人",
+        players: [],
+        waitlist: [],
+        expenses: [],
+      },
+      {
+        id: "past-practice",
+        title: "過去の練習会",
+        type: "練習会",
+        date: "2025-07-10T09:00:00+09:00",
+        venue: "練習場",
+        capacity: 12,
+        min: 1,
+        fee: 0,
+        feeUnit: "人",
+        players: [],
+        waitlist: [],
+        expenses: [],
+      },
+    ],
+  });
+  const dashboard = dom.window.document.querySelector("#view-dashboard");
+  assert.doesNotMatch(
+    dashboard.querySelector("#dashboardEvents").textContent,
+    /昨年のカップ戦/,
+  );
+  assert.match(
+    dashboard.querySelector("#dashboardEvents").textContent,
+    /来月の大会/,
+  );
+  dom.window.document.querySelector('[data-view="history"]').click();
+  const history = dom.window.document.querySelector("#view-history");
+  assert.match(history.textContent, /昨年のカップ戦/);
+  assert.doesNotMatch(history.textContent, /来月の大会|過去の練習会/);
+  history.querySelector('[data-open="past-tournament"]').click();
+  assert.match(dom.window.document.querySelector("#modalRoot").textContent, /過去大会メモ/);
+  const saved = JSON.parse(
+    dom.window.localStorage.getItem("playbook_mvp_v1"),
+  );
+  assert.ok(saved.events.some((event) => event.id === "past-tournament"));
   dom.window.close();
 });
