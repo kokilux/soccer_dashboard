@@ -2839,3 +2839,8 @@ body {
   .venue-map-row { grid-template-columns: 34px minmax(0, 1fr); padding: 14px; }
   .venue-map-row > button { grid-column: 2; justify-self: start; }
 }
+
+/* The tournament overview is visually joined to its event hero as one card. */
+.event-detail-summary-card { overflow: hidden; border: 1px solid #e5e5e5; border-radius: 16px; background: #fff; box-shadow: 0 8px 26px rgba(24, 32, 27, .06); }
+.event-detail-summary-card .detail-hero { margin: 0; border: 0; border-radius: 0; box-shadow: none; }
+.event-detail-summary-card .tournament-overview { margin: 0; border: 0; border-top: 1px solid #ece9e5; border-radius: 0; box-shadow: none; }

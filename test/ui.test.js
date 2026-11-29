@@ -751,6 +751,12 @@ test("one event creation flow supports practices and structured tournaments", as
     tournamentDocument.querySelector("#modalRoot").textContent,
     /大会概要/,
   );
+  const summaryCard = tournamentDocument.querySelector(
+    "#modalRoot .event-detail-summary-card",
+  );
+  assert.ok(summaryCard);
+  assert.ok(summaryCard.querySelector(".detail-hero"));
+  assert.ok(summaryCard.querySelector(".tournament-overview"));
   const eventNote = tournamentDocument.querySelector("#modalRoot .note-panel");
   assert.ok(eventNote);
   assert.equal(eventNote.open, false);
@@ -1108,7 +1114,7 @@ test("refuses to turn unsafe event sources into clickable links", () => {
   dom.window.close();
 });
 
-test("map page lists only attended past tournaments and retains saved venue coordinates", () => {
+test("map page includes every registered tournament regardless of attendance or date", () => {
   const dom = boot({
     currentUser: "メンバー",
     events: [
@@ -1162,8 +1168,9 @@ test("map page lists only attended past tournaments and retains saved venue coor
   dom.window.document.querySelector('[data-view="map"]').click();
   const mapPage = dom.window.document.querySelector("#view-map");
   assert.match(mapPage.textContent, /参加済みカップ/);
+  assert.match(mapPage.textContent, /未参加の過去大会/);
+  assert.match(mapPage.textContent, /今後の大会/);
   assert.match(mapPage.textContent, /地図に表示中/);
-  assert.doesNotMatch(mapPage.textContent, /未参加の過去大会|今後の大会/);
-  assert.equal(mapPage.querySelectorAll(".venue-map-row").length, 1);
+  assert.equal(mapPage.querySelectorAll(".venue-map-row").length, 5);
   dom.window.close();
 });
