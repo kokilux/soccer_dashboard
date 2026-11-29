@@ -313,6 +313,7 @@ let activeView = "dashboard",
   filterText = "",
   filterStatus = "all",
   tournamentSearch = "",
+  historySearch = "",
   toastTimer,
   calendarCursor = null,
   selectedCalendarDay = "";
@@ -510,6 +511,7 @@ function go(view) {
     tournaments: "大会検索",
     settlement: "会計",
     map: "大会マップ",
+    history: "過去の大会",
   }[view];
   setSidebarOpen(false);
   render();
@@ -522,6 +524,9 @@ function go(view) {
 function render() {
   $("#eventCount").textContent = state.events.filter(
     (e) => dayDiff(e.date) >= 0,
+  ).length;
+  $("#pastTournamentCount").textContent = state.events.filter(
+    (event) => event.type === "大会" && dayDiff(event.date) < 0,
   ).length;
   $("#todayLabel").textContent = new Intl.DateTimeFormat("ja-JP", {
     timeZone: JAPAN_TZ,
@@ -536,6 +541,7 @@ function render() {
   renderTournaments();
   renderSettlement();
   renderVenueMap();
+  renderHistory();
 }
 function heading(kicker, title, description, button = "") {
   return `<div class="page-heading"><div><div class="eyebrow">${kicker}</div><h1>${title}</h1><p>${description}</p></div>${button}</div>`;
@@ -654,6 +660,7 @@ function renderEvents() {
   const filtered = state.events
     .filter(
       (event) =>
+        !(event.type === "大会" && dayDiff(event.date) < 0) &&
         `${event.title} ${event.venue} ${event.type}`
           .toLowerCase()
           .includes(filterText.toLowerCase()) &&
@@ -674,19 +681,43 @@ function renderEvents() {
   };
 }
 
+function renderHistory() {
+  const el = $("#view-history");
+  if (!el) return;
+  const past = state.events
+    .filter((event) => event.type === "大会" && dayDiff(event.date) < 0)
+    .filter((event) =>
+      `${event.title} ${event.venue} ${event.address} ${event.description}`
+        .toLowerCase()
+        .includes(historySearch.toLowerCase()),
+    )
+    .sort((a, b) => new Date(b.date) - new Date(a.date));
+  el.innerHTML =
+    heading("大会記録", "過去の大会", "開催日を過ぎた大会の情報は削除せず、ここに保管します。") +
+    `<section class="panel history-tournaments-panel"><div class="section-row tournament-list-head"><h2>大会履歴 <span class="muted">${past.length}件</span></h2><input class="search-input" id="historyTournamentSearch" aria-label="過去の大会を検索" placeholder="大会名・会場を検索" value="${esc(historySearch)}"></div>${past.length ? `<div class="event-grid">${past.map(card).join("")}</div>` : `<div class="empty-state"><div class="empty-icon">◷</div><strong>${historySearch ? "大会が見つかりません" : "過去開催の大会はありません"}</strong><p>${historySearch ? "検索条件を変えてみてください。" : "大会日が過ぎると、ここに自動で移動します。"}</p></div>`}</section>`;
+  $("#historyTournamentSearch").oninput = (event) => {
+    historySearch = event.target.value;
+    renderHistory();
+    const input = $("#historyTournamentSearch");
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  };
+}
+
 function renderTournaments() {
   const el = $("#view-tournaments");
   if (!el) return;
   const list = state.events.filter(
     (e) =>
       e.type === "大会" &&
+      dayDiff(e.date) >= 0 &&
       `${e.title} ${e.venue} ${e.description}`
         .toLowerCase()
         .includes(tournamentSearch.toLowerCase()),
   );
   el.innerHTML =
     heading("大会情報", "大会を探す", "公式大会を検索・登録", "") +
-    `<section class="panel import-panel"><div class="import-head"><div class="import-icon">↙</div><div><div class="eyebrow">URLから登録</div><h2 class="panel-title">大会URLを貼り付け</h2><p class="panel-subtitle">日時・会場・参加費を自動入力</p></div></div><form id="urlImportForm" class="import-form"><input class="form-input" id="tournamentUrl" type="url" required placeholder="https://… 大会詳細ページ" autocomplete="url"><button class="btn btn-primary" id="urlImportButton" type="submit">読み込む</button></form><div class="import-message" id="importMessage">内容を確認してからチーム予定に登録します。</div><div class="import-supported"><span>対応:</span><b>Fチャンネル</b><b>LaBOLA</b><small>大会詳細ページのURL</small></div></section><section class="tournament-sources"><h2>大会を検索 <small>公式サイト</small></h2><div class="source-list"><a class="source-link" target="_blank" rel="noopener noreferrer" href="https://www.f-channel.net/search/%E3%82%BD%E3%82%B5%E3%82%A4%E3%83%81/"><span class="source-logo fchannel-logo">F</span><span><strong>Fチャンネル</strong><small>ソサイチ大会一覧</small></span><span class="external">↗</span></a><a class="source-link" target="_blank" rel="noopener noreferrer" href="https://yoyaku.labola.jp/event/kind-tournament/category-society/"><span class="source-logo labola-logo">L</span><span><strong>LaBOLA</strong><small>ソサイチ大会一覧</small></span><span class="external">↗</span></a></div></section><div class="section-row tournament-list-head"><h2>登録済み大会 <span class="muted">${list.length}件</span></h2><input class="search-input" id="tournamentSearch" placeholder="大会名・会場を検索" value="${esc(tournamentSearch)}"></div>${list.length ? `<div class="event-grid">${list.map(card).join("")}</div>` : `<div class="empty-state"><div class="empty-icon">⌕</div><strong>大会はまだありません</strong><p>大会URLを貼り付けて登録できます</p></div>`}`;
+    `<section class="panel import-panel"><div class="import-head"><div class="import-icon">↙</div><div><div class="eyebrow">URLから登録</div><h2 class="panel-title">大会URLを貼り付け</h2><p class="panel-subtitle">日時・会場・参加費を自動入力</p></div></div><form id="urlImportForm" class="import-form"><input class="form-input" id="tournamentUrl" type="url" required placeholder="https://… 大会詳細ページ" autocomplete="url"><button class="btn btn-primary" id="urlImportButton" type="submit">読み込む</button></form><div class="import-message" id="importMessage">内容を確認してからチーム予定に登録します。</div><div class="import-supported"><span>対応:</span><b>Fチャンネル</b><b>LaBOLA</b><small>大会詳細ページのURL</small></div></section><section class="tournament-sources"><h2>大会を検索 <small>公式サイト</small></h2><div class="source-list"><a class="source-link" target="_blank" rel="noopener noreferrer" href="https://www.f-channel.net/search/%E3%82%BD%E3%82%B5%E3%82%A4%E3%83%81/"><span class="source-logo fchannel-logo">F</span><span><strong>Fチャンネル</strong><small>ソサイチ大会一覧</small></span><span class="external">↗</span></a><a class="source-link" target="_blank" rel="noopener noreferrer" href="https://yoyaku.labola.jp/event/kind-tournament/category-society/"><span class="source-logo labola-logo">L</span><span><strong>LaBOLA</strong><small>ソサイチ大会一覧</small></span><span class="external">↗</span></a></div></section><div class="section-row tournament-list-head"><h2>開催予定の大会 <span class="muted">${list.length}件</span></h2><input class="search-input" id="tournamentSearch" placeholder="大会名・会場を検索" value="${esc(tournamentSearch)}"></div>${list.length ? `<div class="event-grid">${list.map(card).join("")}</div>` : `<div class="empty-state"><div class="empty-icon">⌕</div><strong>大会はまだありません</strong><p>大会URLを貼り付けて登録できます</p></div>`}`;
   $("#tournamentSearch").oninput = (e) => {
     tournamentSearch = e.target.value;
     renderTournaments();
