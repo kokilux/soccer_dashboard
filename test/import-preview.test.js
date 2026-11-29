@@ -115,3 +115,20 @@ test("fails closed when important event fields are missing", () => {
     /特定できません/,
   );
 });
+
+test("keeps a copy of the source page text in the import preview payload", () => {
+  const html = `<html><head><meta name="description" content="大会概要のメタ情報"></head><body>
+    <h1>東京ソサイチ大会</h1><p>開催日時 2026/12/05(土) 10:00 ～ 12:00</p>
+    <a href="/r/shop/2123/">J-SOCIETY FOOTBALL PARK 調布</a>
+    <p>東京都調布市染地2-50</p><p>参加費：29,000円</p>
+    <p>試合形式は8人制。4試合保証。スパイク使用可。</p>
+  </body></html>`;
+  const item = parseEvent(
+    html,
+    new URL("https://yoyaku.labola.jp/r/shop/2123/event/show/12345/"),
+    "labola",
+  );
+  assert.match(item.description, /大会概要のメタ情報/);
+  assert.match(item.description, /4試合保証/);
+  assert.ok(item.description.length <= 5000);
+});

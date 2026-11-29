@@ -69,8 +69,8 @@ test("uses consistent, accessible app navigation and Rakuten-red mobile tab bar"
   const dom = boot();
   const document = dom.window.document;
   const navigation = document.querySelectorAll(".nav-list .nav-item");
-  assert.equal(navigation.length, 4);
-  assert.equal(document.querySelectorAll(".nav-icon svg").length, 4);
+  assert.equal(navigation.length, 5);
+  assert.equal(document.querySelectorAll(".nav-icon svg").length, 5);
   assert.ok(
     [...navigation].every((item) =>
       item.querySelector(".nav-icon[aria-hidden='true']"),
@@ -79,7 +79,7 @@ test("uses consistent, accessible app navigation and Rakuten-red mobile tab bar"
   assert.ok(styles.includes("--rakuten-red: #bf0000;"));
   assert.ok(styles.includes("inset: auto 0 0;"));
   assert.ok(
-    styles.includes("grid-template-columns: repeat(4, minmax(0, 1fr));"),
+    styles.includes("grid-template-columns: repeat(5, minmax(0, 1fr));"),
   );
   dom.window.close();
 });
@@ -1105,5 +1105,65 @@ test("refuses to turn unsafe event sources into clickable links", () => {
     null,
   );
   assert.equal(document.querySelector("#modalRoot .source-event-link"), null);
+  dom.window.close();
+});
+
+test("map page lists only attended past tournaments and retains saved venue coordinates", () => {
+  const dom = boot({
+    currentUser: "メンバー",
+    events: [
+      {
+        id: "past-cup",
+        title: "参加済みカップ",
+        type: "大会",
+        date: "2025-11-01T09:00:00+09:00",
+        venue: "新宿サッカー場",
+        address: "東京都新宿区",
+        capacity: 12,
+        min: 1,
+        fee: 1000,
+        feeUnit: "人",
+        players: [{ name: "メンバー", paid: false }],
+        waitlist: [],
+        expenses: [],
+        latitude: 35.6895,
+        longitude: 139.6917,
+      },
+      {
+        id: "past-no-registration",
+        title: "未参加の過去大会",
+        type: "大会",
+        date: "2025-10-01T09:00:00+09:00",
+        venue: "別会場",
+        capacity: 12,
+        min: 1,
+        fee: 0,
+        feeUnit: "人",
+        players: [],
+        waitlist: [],
+        expenses: [],
+      },
+      {
+        id: "future-cup",
+        title: "今後の大会",
+        type: "大会",
+        date: "2027-10-01T09:00:00+09:00",
+        venue: "未来会場",
+        capacity: 12,
+        min: 1,
+        fee: 0,
+        feeUnit: "人",
+        players: [{ name: "メンバー", paid: false }],
+        waitlist: [],
+        expenses: [],
+      },
+    ],
+  });
+  dom.window.document.querySelector('[data-view="map"]').click();
+  const mapPage = dom.window.document.querySelector("#view-map");
+  assert.match(mapPage.textContent, /参加済みカップ/);
+  assert.match(mapPage.textContent, /地図に表示中/);
+  assert.doesNotMatch(mapPage.textContent, /未参加の過去大会|今後の大会/);
+  assert.equal(mapPage.querySelectorAll(".venue-map-row").length, 1);
   dom.window.close();
 });

@@ -76,3 +76,50 @@ test("API geocodes a venue and returns an estimated route", async () => {
     global.fetch = originalFetch;
   }
 });
+
+test("venue geocoding API returns bounded Japan coordinates for saved map pins", async () => {
+  const venueGeocode = require("../api/venue-geocode");
+  const originalFetch = global.fetch;
+  global.fetch = async (input) => {
+    assert.equal(new URL(input).hostname, "photon.komoot.io");
+    return {
+      ok: true,
+      json: async () => ({
+        features: [
+          {
+            geometry: { coordinates: [139.6917, 35.6895] },
+            properties: { name: "新宿サッカー場" },
+          },
+        ],
+      }),
+    };
+  };
+  const result = {
+    headers: {},
+    statusCode: 0,
+    body: null,
+    setHeader(name, value) { this.headers[name] = value; },
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+  try {
+    await venueGeocode(
+      {
+        method: "POST",
+        headers: { "x-forwarded-for": `venue-map-${Date.now()}` },
+        body: { venues: [{ id: "past-cup", query: "新宿サッカー場" }] },
+      },
+      result,
+    );
+    assert.equal(result.statusCode, 200);
+    assert.deepEqual(result.body.results[0], {
+      id: "past-cup",
+      latitude: 35.6895,
+      longitude: 139.6917,
+      label: "新宿サッカー場",
+      provider: "OpenStreetMap",
+    });
+  } finally {
+    global.fetch = originalFetch;
+  }
+});

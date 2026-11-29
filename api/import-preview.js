@@ -191,7 +191,16 @@ function parseEvent(html, url, provider) {
   const addressMatch = text.match(
     /((?:北海道|東京都|大阪府|京都府|.{2,3}県)[^\s、]{3,50}(?:\d|丁目|番地)[^\s、]{0,24})/,
   );
-  const description = $('meta[name="description"]').attr("content") || "";
+  const metaDescription = $('meta[name="description"]').attr("content") || "";
+  const detailText = text
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 4000);
+  const description = [metaDescription, detailText]
+    .filter(Boolean)
+    .filter((value, index, values) => values.indexOf(value) === index)
+    .join("\n\n")
+    .slice(0, 5000);
   const titleText = title || "";
   const endMatch = text.match(
     /(?:開催日時|開催時間)[^\d]{0,20}\d{4}[年\/.\-]\d{1,2}[月\/.\-]\d{1,2}日?[^\d]{0,24}\d{1,2}[:：]\d{2}\s*[～〜-]\s*(\d{1,2})[:：](\d{2})/,
