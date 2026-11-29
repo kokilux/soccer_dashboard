@@ -1,0 +1,48 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { parseEvent, providerFor } = require('../api/import-preview');
+
+test('allows only supported public event detail URLs', () => {
+  assert.equal(providerFor(new URL('https://www.f-channel.net/event/35842/')), 'fchannel');
+  assert.equal(providerFor(new URL('https://yoyaku.labola.jp/r/shop/2123/event/show/2917649/')), 'labola');
+  assert.equal(providerFor(new URL('https://evil.example/event/35842/')), null);
+  assert.equal(providerFor(new URL('https://www.f-channel.net/search/ソサイチ/')), null);
+  assert.equal(providerFor(new URL('http://www.f-channel.net/event/35842/')), null);
+});
+
+test('parses an F-Channel event detail into the shared format', () => {
+  const html = `<html><head><meta name="description" content="スパイク使用可。4試合保証。"></head><body>
+    <h1>大会詳細</h1><table>
+    <tr><th>大会名</th><td>[残り1枠] Anker生田ソサイチ大会</td></tr>
+    <tr><th>状況</th><td>残りわずか</td></tr>
+    <tr><th>開催日時</th><td>2026/12/13(日) 9:00 ～ 12:00</td></tr>
+    <tr><th>会場</th><td><a href="/venue/detail/?no=288">神奈川｜Anker フロンタウン生田（ソサイチ）</a></td></tr>
+    <tr><th>参加費</th><td>36,000円</td></tr></table>
+    <p>神奈川県川崎市多摩区生田1-1-1</p></body></html>`;
+  const item = parseEvent(html, new URL('https://www.f-channel.net/event/35842/'), 'fchannel');
+  assert.match(item.title, /Anker生田ソサイチ大会/);
+  assert.equal(item.startsAt, '2026-12-13T00:00:00.000Z');
+  assert.equal(item.endsAt, '2026-12-13T03:00:00.000Z');
+  assert.equal(item.venue, '神奈川｜Anker フロンタウン生田（ソサイチ）');
+  assert.equal(item.fee, 36000);
+  assert.equal(item.sourceStatus, '残りわずか');
+});
+
+test('parses a LaBOLA event detail into the shared format', () => {
+  const html = `<html><head><meta property="og:title" content="東京ソサイチ大会｜LaBOLA"></head><body>
+    <h1>イベント詳細</h1><h2>東京ソサイチ大会</h2>
+    <p>開催日時 2026/12/05(土) 10:00</p>
+    <a href="/r/shop/2123/">J-SOCIETY FOOTBALL PARK 調布</a>
+    <p>東京都調布市染地2-50</p><p>参加費：29,000円</p><p>受付け中</p>
+  </body></html>`;
+  const item = parseEvent(html, new URL('https://yoyaku.labola.jp/r/shop/2123/event/show/12345/'), 'labola');
+  assert.equal(item.title, '東京ソサイチ大会');
+  assert.equal(item.startsAt, '2026-12-05T01:00:00.000Z');
+  assert.equal(item.venue, 'J-SOCIETY FOOTBALL PARK 調布');
+  assert.equal(item.fee, 29000);
+  assert.equal(item.sourceStatus, '受付中');
+});
+
+test('fails closed when important event fields are missing', () => {
+  assert.throws(() => parseEvent('<html><body><h1>大会詳細</h1></body></html>', new URL('https://www.f-channel.net/event/35842/'), 'fchannel'), /特定できません/);
+});
