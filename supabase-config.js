@@ -5,6 +5,6 @@
  * Run supabase/schema.sql in the Supabase SQL editor before enabling shared mode.
  */
 window.MFC_SUPABASE_CONFIG = {
-  url: "",
-  anonKey: "",
+  url: "https://osmmxfmzufaibuzlxhcq.supabase.co",
+  anonKey: "sb_publishable_Mo03H_QbJLH8EVaCraRGpg_7k_WgGM-",
 };
