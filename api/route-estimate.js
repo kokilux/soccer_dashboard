@@ -45,8 +45,19 @@ async function getJson(url, timeout = TIMEOUT_MS) {
       Accept: "application/json",
     },
   });
-  if (!response.ok)
-    throw new Error(`Route provider returned ${response.status}`);
+  if (!response.ok) {
+    const provider =
+      url.hostname === "photon.komoot.io" ? "位置情報検索サービス" : "経路検索サービス";
+    let detail = "";
+    try {
+      detail = (await response.text()).replace(/\s+/g, " ").slice(0, 180);
+    } catch {}
+    const error = new Error(
+      `${provider}からエラー応答がありました（${response.status}）${detail ? `: ${detail}` : "。"}`,
+    );
+    error.statusCode = 502;
+    throw error;
+  }
   return response.json();
 }
 
@@ -67,10 +78,8 @@ async function geocodeVenue(destination) {
   geocodeUrl.search = new URLSearchParams({
     q: query,
     limit: "1",
-    lang: "ja",
     lat: "35.6114",
     lon: "139.6267",
-    zoom: "8",
   }).toString();
   const geocoded = await getJson(geocodeUrl);
   const feature = geocoded?.features?.[0];
