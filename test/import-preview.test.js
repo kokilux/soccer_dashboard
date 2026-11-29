@@ -117,11 +117,12 @@ test("fails closed when important event fields are missing", () => {
 });
 
 test("keeps a copy of the source page text in the import preview payload", () => {
+  const longRules = `${"大会要項の詳細情報。".repeat(180)}最後まで保存されるルール。`;
   const html = `<html><head><meta name="description" content="大会概要のメタ情報"></head><body>
     <h1>東京ソサイチ大会</h1><p>開催日時 2026/12/05(土) 10:00 ～ 12:00</p>
     <a href="/r/shop/2123/">J-SOCIETY FOOTBALL PARK 調布</a>
     <p>東京都調布市染地2-50</p><p>参加費：29,000円</p>
-    <p>試合形式は8人制。4試合保証。スパイク使用可。</p>
+    <p>試合形式は8人制。4試合保証。スパイク使用可。</p><p>${longRules}</p>
   </body></html>`;
   const item = parseEvent(
     html,
@@ -130,5 +131,43 @@ test("keeps a copy of the source page text in the import preview payload", () =>
   );
   assert.match(item.description, /大会概要のメタ情報/);
   assert.match(item.description, /4試合保証/);
+  assert.match(item.description, /最後まで保存されるルール/);
+  assert.ok(item.description.length > 1200);
   assert.ok(item.description.length <= 5000);
+});
+
+test("refuses a redirect from an allowed tournament host to an untrusted host", async () => {
+  const handler = require("../api/import-preview");
+  const originalFetch = global.fetch;
+  let fetchCount = 0;
+  global.fetch = async () => {
+    fetchCount += 1;
+    return {
+      status: 302,
+      headers: { get: (name) => name === "location" ? "https://evil.example/steal" : null },
+    };
+  };
+  const response = {
+    statusCode: 0,
+    body: null,
+    headers: {},
+    setHeader(name, value) { this.headers[name] = value; },
+    status(code) { this.statusCode = code; return this; },
+    json(value) { this.body = value; return this; },
+  };
+  try {
+    await handler(
+      {
+        method: "POST",
+        headers: { "x-forwarded-for": `redirect-test-${Date.now()}` },
+        body: { url: "https://www.f-channel.net/event/35842/" },
+      },
+      response,
+    );
+    assert.equal(response.statusCode, 400);
+    assert.match(response.body.error, /許可されていないドメイン/);
+    assert.equal(fetchCount, 1);
+  } finally {
+    global.fetch = originalFetch;
+  }
 });

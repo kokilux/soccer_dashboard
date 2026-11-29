@@ -10,7 +10,7 @@ async function handler(req, res) {
   if (!rateAllowed(req))
     return res.status(429).json({ error: "地図の検索が混み合っています。少し待って再度お試しください。" });
 
-  const venues = Array.isArray(req.body?.venues) ? req.body.venues.slice(0, 12) : [];
+  const venues = Array.isArray(req.body?.venues) ? req.body.venues.slice(0, 9) : [];
   if (!venues.length)
     return res.status(400).json({ error: "会場情報がありません。" });
 

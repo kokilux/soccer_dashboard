@@ -243,7 +243,7 @@ function parseEvent(html, url, provider) {
     fee,
     feeUnit: "チーム",
     sourceStatus: sourceStatus(text),
-    description: String(description).slice(0, 1200),
+    description: String(description).slice(0, 5000),
     fetchedAt: new Date().toISOString(),
   };
 }

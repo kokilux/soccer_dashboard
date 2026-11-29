@@ -123,3 +123,25 @@ test("venue geocoding API returns bounded Japan coordinates for saved map pins",
     global.fetch = originalFetch;
   }
 });
+
+test("venue geocoding API processes at most nine venues in one request", async () => {
+  const venueGeocode = require("../api/venue-geocode");
+  const result = {
+    headers: {},
+    statusCode: 0,
+    body: null,
+    setHeader(name, value) { this.headers[name] = value; },
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+  await venueGeocode(
+    {
+      method: "POST",
+      headers: { "x-forwarded-for": `venue-limit-${Date.now()}` },
+      body: { venues: Array.from({ length: 10 }, (_, index) => ({ id: `venue-${index}` })) },
+    },
+    result,
+  );
+  assert.equal(result.statusCode, 200);
+  assert.equal(result.body.results.length, 9);
+});
