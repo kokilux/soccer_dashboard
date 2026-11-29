@@ -164,6 +164,90 @@ begin
 end;
 $$;
 
+create or replace function public.remove_placeholder_member(p_payload jsonb)
+returns jsonb
+language plpgsql
+immutable
+set search_path = public
+as $$
+declare
+  v_payload jsonb := coalesce(p_payload, '{}'::jsonb);
+  v_events jsonb := '[]'::jsonb;
+  v_event jsonb;
+  v_person jsonb;
+  v_players jsonb;
+  v_waitlist jsonb;
+  v_expenses jsonb;
+begin
+  for v_event in
+    select value
+    from jsonb_array_elements(
+      case when jsonb_typeof(coalesce(v_payload->'events', '[]'::jsonb)) = 'array'
+        then coalesce(v_payload->'events', '[]'::jsonb) else '[]'::jsonb end
+    )
+  loop
+    if v_event->>'organizer' = '健太' then
+      v_event := jsonb_set(v_event, '{organizer}', '""'::jsonb, true);
+    end if;
+
+    v_players := '[]'::jsonb;
+    for v_person in
+      select value from jsonb_array_elements(
+        case when jsonb_typeof(coalesce(v_event->'players', '[]'::jsonb)) = 'array'
+          then coalesce(v_event->'players', '[]'::jsonb) else '[]'::jsonb end
+      )
+    loop
+      if coalesce(v_person->>'name', v_person #>> '{}') <> '健太' then
+        v_players := v_players || jsonb_build_array(v_person);
+      end if;
+    end loop;
+    v_event := jsonb_set(v_event, '{players}', v_players, true);
+
+    v_waitlist := '[]'::jsonb;
+    for v_person in
+      select value from jsonb_array_elements(
+        case when jsonb_typeof(coalesce(v_event->'waitlist', '[]'::jsonb)) = 'array'
+          then coalesce(v_event->'waitlist', '[]'::jsonb) else '[]'::jsonb end
+      )
+    loop
+      if coalesce(v_person->>'name', v_person #>> '{}') <> '健太' then
+        v_waitlist := v_waitlist || jsonb_build_array(v_person);
+      end if;
+    end loop;
+    v_event := jsonb_set(v_event, '{waitlist}', v_waitlist, true);
+
+    v_expenses := '[]'::jsonb;
+    for v_person in
+      select value from jsonb_array_elements(
+        case when jsonb_typeof(coalesce(v_event->'expenses', '[]'::jsonb)) = 'array'
+          then coalesce(v_event->'expenses', '[]'::jsonb) else '[]'::jsonb end
+      )
+    loop
+      if jsonb_typeof(v_person) = 'object' and v_person->>'payer' = '健太' then
+        v_person := jsonb_set(v_person, '{payer}', '"主催者"'::jsonb, true);
+      end if;
+      v_expenses := v_expenses || jsonb_build_array(v_person);
+    end loop;
+    v_event := jsonb_set(v_event, '{expenses}', v_expenses, true);
+    v_events := v_events || jsonb_build_array(v_event);
+  end loop;
+
+  v_payload := jsonb_set(v_payload, '{events}', v_events, true);
+  if v_payload->>'currentUser' = '健太' then
+    v_payload := jsonb_set(v_payload, '{currentUser}', '""'::jsonb, true);
+  end if;
+  v_payload := jsonb_set(v_payload, '{teamMembers}', '[]'::jsonb, true);
+  return v_payload;
+end;
+$$;
+
+revoke all on function public.remove_placeholder_member(jsonb) from public, anon, authenticated;
+update public.team_state
+set payload = public.remove_placeholder_member(payload),
+    revision = revision + 1,
+    updated_at = now()
+where payload is distinct from public.remove_placeholder_member(payload);
+
 create or replace function public.get_or_create_club()
 returns jsonb
 language plpgsql
@@ -174,6 +258,7 @@ declare
   v_user uuid := auth.uid();
   v_team public.team_spaces%rowtype;
   v_state public.team_state%rowtype;
+  v_members jsonb;
   v_guest boolean := coalesce(auth.jwt()->>'is_anonymous', 'false') = 'true';
 begin
   if v_user is null then raise exception 'AUTH_REQUIRED' using errcode = '28000'; end if;
@@ -205,10 +290,29 @@ begin
   on conflict (team_id) do nothing;
 
   select * into v_state from public.team_state where team_id = v_team.id;
+  select coalesce(
+    jsonb_agg(jsonb_build_object('id', registered.id, 'name', registered.name)
+      order by lower(registered.name), registered.id),
+    '[]'::jsonb
+  ) into v_members
+  from (
+    select distinct
+      u.id,
+      coalesce(
+        nullif(btrim(u.raw_user_meta_data->>'full_name'), ''),
+        nullif(split_part(coalesce(u.email, ''), '@', 1), ''),
+        'チームメンバー'
+      ) as name
+    from public.team_members tm
+    join auth.users u on u.id = tm.user_id
+    where tm.team_id = v_team.id
+      and not coalesce(u.is_anonymous, false)
+  ) registered;
   return jsonb_build_object(
     'id', v_team.id,
     'name', 'MICKEY FOOTBALL CLUB',
     'payload', case when v_guest then public.redact_guest_payload(v_state.payload) else v_state.payload end,
+    'members', v_members,
     'revision', v_state.revision,
     'updatedAt', v_state.updated_at
   );
@@ -316,3 +420,6 @@ revoke all on function public.save_team_state(uuid, jsonb, bigint) from public, 
 revoke select on public.team_spaces, public.team_members, public.team_state from authenticated, anon;
 grant execute on function public.get_or_create_club() to authenticated;
 grant execute on function public.save_team_state(uuid, jsonb, bigint) to authenticated;
+
+-- Refresh PostgREST's RPC schema cache after the migration is applied.
+notify pgrst, 'reload schema';

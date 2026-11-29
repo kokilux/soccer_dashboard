@@ -26,6 +26,45 @@ function boot(storage) {
   return dom;
 }
 
+test("removes the old placeholder identity from saved team data", () => {
+  const dom = boot({
+    currentUser: "健太",
+    teamMembers: ["健太", "登録メンバー"],
+    events: [
+      {
+        id: "legacy-placeholder",
+        title: "過去の予定",
+        type: "練習会",
+        date: "2026-12-30T10:00:00+09:00",
+        venue: "会場",
+        organizer: "健太",
+        capacity: 12,
+        min: 1,
+        fee: 0,
+        feeUnit: "人",
+        players: [
+          { name: "健太", paid: false },
+          { name: "登録メンバー", paid: false },
+        ],
+        waitlist: [{ name: "健太", paid: false }],
+        expenses: [{ label: "立替", amount: 1000, payer: "健太" }],
+      },
+    ],
+  });
+  const saved = dom.window.localStorage.getItem("playbook_mvp_v1");
+  assert.doesNotMatch(saved, /健太/);
+  const state = JSON.parse(saved);
+  assert.equal(state.currentUser, "");
+  assert.deepEqual(state.teamMembers, []);
+  assert.deepEqual(
+    state.events[0].players.map((person) => person.name),
+    ["登録メンバー"],
+  );
+  assert.equal(state.events[0].waitlist.length, 0);
+  assert.equal(state.events[0].expenses[0].payer, "主催者");
+  dom.window.close();
+});
+
 test("uses consistent, accessible app navigation and Rakuten-red mobile tab bar", () => {
   const dom = boot();
   const document = dom.window.document;
@@ -82,7 +121,8 @@ test("guest mode joins the shared club and can create shared events without memb
           JSON.stringify({
             id: "club-1",
             name: "MICKEY FOOTBALL CLUB",
-            payload: { events: [], teamMembers: [] },
+            payload: { events: [], teamMembers: ["koki", "旧参加者"] },
+            members: [{ id: "member-real", name: "Koki Ota" }],
             revision,
           }),
       };
@@ -119,6 +159,18 @@ test("guest mode joins the shared club and can create shared events without memb
     document.querySelector("#dashboardEvents").textContent,
     /ゲスト作成予定/,
   );
+  document.querySelector(".event-card[data-open]").click();
+  document.querySelector("#modalRoot [data-action='join']").click();
+  assert.deepEqual(
+    [...document.querySelectorAll("#modalRoot .member-pick strong")].map(
+      (node) => node.textContent,
+    ),
+    ["Koki Ota"],
+  );
+  assert.doesNotMatch(
+    document.querySelector("#modalRoot").textContent,
+    /旧参加者/,
+  );
   await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
   const saveCall = calls.find((call) =>
     call.url.endsWith("/rpc/save_team_state"),
@@ -132,6 +184,84 @@ test("guest mode joins the shared club and can create shared events without memb
   );
   assert.equal(dom.window.localStorage.getItem("playbook_mvp_v1"), null);
   assert.equal(dom.window.localStorage.getItem("mfc_guest_data_v1"), null);
+  dom.window.close();
+});
+
+test("explains a missing guest RPC, offers retry, and separates login from registration", async () => {
+  let migrationApplied = false;
+  const dom = new JSDOM(html, {
+    url: "https://mfc.test/",
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+  });
+  dom.window.MFC_SUPABASE_CONFIG = {
+    url: "https://mickey.supabase.co",
+    anonKey: "public-anon-key",
+  };
+  dom.window.fetch = async (url) => {
+    if (String(url).endsWith("/auth/v1/signup"))
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            access_token: "guest-jwt",
+            refresh_token: "guest-refresh",
+            user: { id: "guest-1", is_anonymous: true },
+          }),
+      };
+    if (String(url).endsWith("/rpc/get_or_create_club")) {
+      if (!migrationApplied)
+        return {
+          ok: false,
+          status: 404,
+          text: async () =>
+            JSON.stringify({
+              code: "PGRST202",
+              message:
+                "Could not find the function public.get_or_create_club without parameters in the schema cache",
+            }),
+        };
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            id: "club-1",
+            name: "MICKEY FOOTBALL CLUB",
+            payload: { events: [], teamMembers: [] },
+            revision: 0,
+          }),
+      };
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  dom.window.eval(sharedScript);
+  dom.window.eval(script);
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
+  const document = dom.window.document;
+  assert.match(
+    document.querySelector(".shared-gate-alert").textContent,
+    /データベースの初期設定が必要/,
+  );
+  assert.match(
+    document.querySelector(".shared-gate-alert").textContent,
+    /single-club-guest-migration\.sql/,
+  );
+  assert.ok(document.querySelector("#retrySharedConnection"));
+  assert.equal(document.querySelector("#sharedSignupForm").hidden, true);
+  document.querySelector("#sharedSignupTab").click();
+  assert.equal(document.querySelector("#sharedSignupForm").hidden, false);
+  assert.equal(document.querySelector("#sharedLoginForm").hidden, true);
+  assert.equal(document.querySelector("#signupDisplayName").required, true);
+  document.querySelector("#sharedLoginTab").click();
+  assert.equal(document.querySelector("#sharedLoginForm").hidden, false);
+
+  migrationApplied = true;
+  document.querySelector("#retrySharedConnection").click();
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
+  assert.equal(document.querySelector("#sharedGate").hidden, true);
+  assert.equal(document.body.classList.contains("shared-guest"), true);
   dom.window.close();
 });
 
@@ -264,8 +394,12 @@ test("falls back to member sign-in if Supabase anonymous auth is disabled", asyn
   assert.ok(document.querySelector("#sharedLoginForm"));
   assert.ok(document.querySelector("#sharedGuestMode"));
   assert.match(
-    document.querySelector("#sharedGateMessage").textContent,
-    /Anonymous sign-ins are disabled/,
+    document.querySelector(".shared-gate-alert").textContent,
+    /ゲスト利用が無効/,
+  );
+  assert.match(
+    document.querySelector(".shared-gate-alert").textContent,
+    /Anonymous Sign-ins/,
   );
   assert.equal(dom.window.localStorage.getItem("playbook_mvp_v1"), null);
   dom.window.close();
@@ -551,16 +685,16 @@ test("editing an event refreshes both its saved card and selected detail", async
   dom.window.close();
 });
 
-test("access search accepts a typed venue and updates the route destination", async () => {
+test("event access offers a direct transit route button without automatic route search", async () => {
   const dom = boot({
     events: [
       {
-        id: "access-search",
-        title: "アクセス検索テスト",
+        id: "transit-only",
+        title: "電車ルート確認",
         type: "練習会",
         date: "2026-12-30T10:00:00+09:00",
         venue: "会場名",
-        address: "元の住所",
+        address: "東京都世田谷区会場1-2-3",
         capacity: 12,
         min: 8,
         fee: 0,
@@ -571,38 +705,21 @@ test("access search accepts a typed venue and updates the route destination", as
       },
     ],
   });
-  const document = dom.window.document;
-  const destinations = [];
-  dom.window.fetch = async (_url, options) => {
-    destinations.push(JSON.parse(options.body).destination);
-    return {
-      ok: true,
-      headers: { get: () => "application/json" },
-      json: async () => ({
-        route: {
-          distanceKm: 7.8,
-          durationMinutes: 16,
-          fetchedAt: new Date().toISOString(),
-        },
-      }),
-    };
+  let fetchCount = 0;
+  dom.window.fetch = async () => {
+    fetchCount++;
+    throw new Error("route API should not be called automatically");
   };
-  document.querySelector(".event-card[data-open='access-search']").click();
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  const form = document.querySelector("#modalRoot [data-route-search-form]");
-  assert.ok(form);
-  form.elements.destination.value = "横浜駅西口フットサル場";
-  form.dispatchEvent(
-    new dom.window.Event("submit", { bubbles: true, cancelable: true }),
-  );
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.equal(destinations.at(-1), "横浜駅西口フットサル場");
-  const stored = JSON.parse(dom.window.localStorage.getItem("playbook_mvp_v1"));
-  const event = stored.events.find(
-    (candidate) => candidate.id === "access-search",
-  );
-  assert.equal(event.routeQuery, "横浜駅西口フットサル場");
-  assert.equal(event.routeDestination, "横浜駅西口フットサル場");
+  const document = dom.window.document;
+  document.querySelector(".event-card[data-open='transit-only']").click();
+  const routeBox = document.querySelector("#modalRoot .route-box");
+  const transitButton = routeBox.querySelector("a.route-transit-button");
+  assert.ok(transitButton);
+  assert.match(transitButton.href, /travelmode=transit/);
+  assert.match(decodeURIComponent(transitButton.href), /東京都世田谷区会場/);
+  assert.equal(routeBox.querySelectorAll("a, button, input, form").length, 1);
+  assert.equal(routeBox.querySelector("form"), null);
+  assert.equal(fetchCount, 0);
   dom.window.close();
 });
 
@@ -653,6 +770,7 @@ test("participant fees automatically become shared settlement entries and update
 
   document.querySelector(".event-card[data-open='per-person-fee']").click();
   document.querySelector("#modalRoot [data-action='join']").click();
+  document.querySelector("#memberNames").value = "メンバーC";
   document.querySelector("#addMember").click();
   stored = JSON.parse(dom.window.localStorage.getItem("playbook_mvp_v1"));
   event = stored.events.find((candidate) => candidate.id === "per-person-fee");
@@ -663,71 +781,6 @@ test("participant fees automatically become shared settlement entries and update
     7500,
   );
   await new Promise((resolve) => setTimeout(resolve, 0));
-  dom.window.close();
-});
-
-test("does not attach an in-flight route estimate to a newly edited venue", async () => {
-  const dom = boot({
-    events: [
-      {
-        id: "route-race",
-        title: "会場変更テスト",
-        type: "練習会",
-        date: "2026-12-30T10:00:00+09:00",
-        venue: "変更前会場",
-        address: "変更前住所",
-        capacity: 12,
-        min: 8,
-        fee: 0,
-        feeUnit: "人",
-        players: [],
-        waitlist: [],
-        expenses: [],
-      },
-    ],
-  });
-  const document = dom.window.document;
-  const requests = [];
-  dom.window.fetch = (url, options) =>
-    new Promise((resolve) =>
-      requests.push({
-        destination: JSON.parse(options.body).destination,
-        resolve: () =>
-          resolve({
-            ok: true,
-            headers: { get: () => "application/json" },
-            json: async () => ({
-              route: {
-                distanceKm: 12,
-                durationMinutes: 20,
-                from: "二子玉川駅",
-                fetchedAt: new Date().toISOString(),
-              },
-            }),
-          }),
-      }),
-    );
-  document.querySelector("[data-view='dashboard']").click();
-  document.querySelector(".event-card[data-open='route-race']").click();
-  assert.equal(requests.length, 1);
-  document.querySelector("#modalRoot [data-action='edit']").click();
-  document.querySelector("#eventForm [name='venue']").value = "変更後会場";
-  document.querySelector("#eventForm [name='address']").value = "変更後住所";
-  document.querySelector("#saveEvent").click();
-
-  requests[0].resolve();
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.equal(requests.length, 2);
-  assert.equal(requests[0].destination, "変更前住所");
-  assert.equal(requests[1].destination, "変更後住所");
-  requests[1].resolve();
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  const stored = JSON.parse(dom.window.localStorage.getItem("playbook_mvp_v1"));
-  const event = stored.events.find(
-    (candidate) => candidate.id === "route-race",
-  );
-  assert.equal(event.routeDestination, "変更後住所");
-  assert.equal(event.routeEstimate.durationMinutes, 20);
   dom.window.close();
 });
 
@@ -809,7 +862,7 @@ test("does not render duplicate dates or fake clickable team/profile controls", 
 
 test("repairs legacy event records before rendering", () => {
   const dom = boot({
-    currentUser: "健太",
+    currentUser: "メンバーA",
     events: [
       { id: "legacy-one", title: "古いイベント", date: "2026-12-30T10:00:00Z" },
       {
