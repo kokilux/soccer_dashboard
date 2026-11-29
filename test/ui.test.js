@@ -1207,3 +1207,33 @@ test("escapes shared event IDs before rendering them into HTML attributes", () =
   assert.equal(card.querySelector("img"), null);
   dom.window.close();
 });
+
+test("automatically geocodes tournament venues when the map is first opened", async () => {
+  const dom = boot({ currentUser: "メンバー", events: [] });
+  const requests = [];
+  dom.window.fetch = async (url, options) => {
+    requests.push({ url, body: JSON.parse(options.body) });
+    return {
+      ok: true,
+      json: async () => ({
+        results: requests.at(-1).body.venues.map((venue, index) => ({
+          id: venue.id,
+          latitude: 35.6 + index * 0.01,
+          longitude: 139.5 + index * 0.01,
+          label: venue.venue,
+          provider: "OpenStreetMap",
+        })),
+      }),
+    };
+  };
+  dom.window.document.querySelector('[data-view="map"]').click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, "/api/venue-geocode");
+  assert.ok(requests[0].body.venues.some((venue) => venue.address));
+  const saved = JSON.parse(dom.window.localStorage.getItem("playbook_mvp_v1"));
+  const tournaments = saved.events.filter((event) => event.type === "大会");
+  assert.ok(tournaments.length > 0);
+  assert.ok(tournaments.every((event) => Number.isFinite(event.latitude)));
+  dom.window.close();
+});
