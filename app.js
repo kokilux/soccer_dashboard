@@ -552,16 +552,17 @@ function renderCalendar() {
     const items = state.events
       .filter((e) => calendarKey(e.date) === key)
       .sort((a, b) => new Date(a.date) - new Date(b.date));
-    return `<button class="calendar-day ${date.getUTCMonth() !== month ? "other-month" : ""} ${key === todayKey ? "today" : ""} ${key === selectedCalendarDay ? "selected" : ""} ${items.length ? "has-events" : ""}" aria-label="${key}${items.length ? `、予定${items.length}件` : "、予定なし"}" data-calendar-day="${key}"><span class="calendar-day-num">${date.getUTCDate()}</span>${
-      items.length
-        ? `<span class="calendar-day-dots">${items
-            .slice(0, 3)
-            .map((e) => `<i class="${statusOf(e)}"></i>`)
-            .join(
-              "",
-            )}</span><span class="calendar-day-count">${items.length}件</span>`
-        : ""
-    }</button>`;
+    const eventNames = items
+      .map((event) => `${event.title}、${event.venue}`)
+      .join("、");
+    const preview = items
+      .slice(0, 2)
+      .map(
+        (event) =>
+          `<span class="calendar-day-event ${event.type === "大会" ? "tournament" : ""} ${statusOf(event)}" title="${esc(`${event.title} · ${event.venue}`)}"><strong>${esc(event.title)}</strong><small>${esc(event.venue)}</small></span>`,
+      )
+      .join("");
+    return `<button class="calendar-day ${date.getUTCMonth() !== month ? "other-month" : ""} ${key === todayKey ? "today" : ""} ${key === selectedCalendarDay ? "selected" : ""} ${items.length ? "has-events" : ""}" aria-label="${esc(`${key}${items.length ? `、${eventNames}、予定${items.length}件` : "、予定なし"}`)}" data-calendar-day="${key}"><span class="calendar-day-top"><span class="calendar-day-num">${date.getUTCDate()}</span>${items.length ? `<span class="calendar-day-count">${items.length}件</span>` : ""}</span>${items.length ? `<span class="calendar-day-events">${preview}${items.length > 2 ? `<span class="calendar-day-more">ほか ${items.length - 2}件</span>` : ""}</span>` : ""}</button>`;
   }).join("");
   const selected = new Date(`${selectedCalendarDay}T12:00:00+09:00`);
   const selectedLabel = fmtDate(selected, {
@@ -1264,10 +1265,73 @@ function overviewMarkup(event) {
   if (!facts.length) return "";
   return `<section class="panel detail-section tournament-overview"><div class="overview-heading"><span class="section-mark amber">✦</span><div><h2 class="panel-title">大会概要</h2><div class="panel-subtitle">試合ルール・会場条件</div></div></div><div class="overview-facts">${facts.map(([label, value]) => `<div class="overview-fact"><span>${esc(label)}</span><strong>${esc(value)}</strong></div>`).join("")}</div></section>`;
 }
+function currentMemberRegistration(event) {
+  const memberId = currentMemberId();
+  if (!memberId) return null;
+  const player = event.players.find((person) => person.userId === memberId);
+  if (player) return { person: player, waiting: false };
+  const waiting = event.waitlist.find((person) => person.userId === memberId);
+  return waiting ? { person: waiting, waiting: true } : null;
+}
+function memberJoinButton(event) {
+  if (!SHARED_MODE || guestMode || !currentMemberId())
+    return { label: "＋ メンバー追加", disabled: false };
+  const registration = currentMemberRegistration(event);
+  if (registration)
+    return {
+      label: registration.waiting ? "キャンセル待ち登録済み" : "参加登録済み",
+      disabled: true,
+    };
+  if (new Date(event.date) < new Date())
+    return { label: "開催終了", disabled: true };
+  return event.players.length >= event.capacity
+    ? { label: "キャンセル待ち登録", disabled: false }
+    : { label: "参加登録", disabled: false };
+}
+function registerCurrentMember(event) {
+  const memberId = currentMemberId();
+  if (!memberId)
+    return openMemberModal(event, event.players.length >= event.capacity);
+  const registration = currentMemberRegistration(event);
+  if (registration)
+    return notify(
+      registration.waiting
+        ? "すでにキャンセル待ちに登録されています"
+        : "すでに参加登録されています",
+    );
+  const name = String(state.currentUser || sharedDisplayName()).trim();
+  const legacyPerson = [...event.players, ...event.waitlist].find(
+    (person) => person.name === name && !person.userId,
+  );
+  if (legacyPerson) {
+    legacyPerson.userId = memberId;
+    persist();
+    refreshDetail(event.id);
+    notify("既存の参加登録をアカウントに紐づけました");
+    return;
+  }
+  const person = { name, userId: memberId, paid: false };
+  if (event.players.length >= event.capacity) {
+    event.waitlist.push(person);
+    persist();
+    refreshDetail(event.id);
+    render();
+    notify("定員に達しているため、キャンセル待ちに登録しました");
+    return;
+  }
+  event.players.push(person);
+  syncParticipationFee(event);
+  persist();
+  refreshDetail(event.id);
+  render();
+  notify("イベントに参加登録しました");
+}
 function detail(e) {
   const status = statusOf(e),
     counts = moneyForEvent(e),
-    fill = Math.min(100, (e.players.length / Math.max(1, e.capacity)) * 100);
+    fill = Math.min(100, (e.players.length / Math.max(1, e.capacity)) * 100),
+    joinButton = memberJoinButton(e),
+    joinDisabled = joinButton.disabled ? "disabled" : "";
   const participationLabel =
     status === "done"
       ? "開催終了"
@@ -1278,12 +1342,6 @@ function detail(e) {
           : e.players.length < e.min
             ? `開催まであと${e.min - e.players.length}人`
             : `参加受付中 · あと${Math.max(0, e.capacity - e.players.length)}枠`;
-  const participationAction =
-    status === "done"
-      ? "参加履歴を確認"
-      : status === "closed"
-        ? "チーム内の参加者を管理"
-        : "＋ 参加登録";
   const roster = e.players.length
     ? e.players
         .map(
@@ -1315,7 +1373,7 @@ function detail(e) {
       : "自分の参加登録はありません"
     : `${e.players.filter((person) => person.paid).length}/${e.players.length}人 支払い済み`;
   const sourceHref = safeHttpsUrl(e.source);
-  return `<div class="detail-layout"><div class="detail-main"><section class="detail-hero"><div class="detail-hero-top"><div class="eyebrow">${esc(e.type.toUpperCase())} <span class="hero-separator">/</span> EVENT DETAILS</div><div class="detail-statuses">${badge(status)}${e.sourceStatus && statusOf(e) !== "closed" ? externalStatusMarkup(e.sourceStatus) : ""}</div></div><h2>${esc(e.title)}</h2><div class="detail-location-row"><span>◷</span><strong>${fmtDate(e.date, { year: "numeric", month: "long", day: "numeric", weekday: "short" })}　${fmtTime(e.date)}〜</strong></div><div class="detail-location-row"><span>⌖</span><strong>${esc(e.venue)}</strong>${e.address ? `<small>${esc(e.address)}</small>` : ""}</div><div class="detail-summary-strip"><div><span>参加費</span><strong>${feeLabel(e)}</strong></div><div><span>参加人数</span><strong>${e.players.length}<i> / ${e.capacity}人</i></strong></div><div><span>開催最低人数</span><strong>${e.min}<i>人</i></strong></div><div><span>キャンセル待ち</span><strong>${e.waitlist.length}<i>人</i></strong></div></div><div class="detail-hero-actions"><span>${participationLabel}</span><div><button class="btn btn-light" data-action="edit" data-id="${e.id}">イベント情報を編集</button>${status === "done" ? "" : `<button class="btn btn-lime" data-action="join" data-id="${e.id}">${participationAction}</button>`}</div></div></section>${overviewMarkup(e)}<section class="panel detail-section member-panel"><div class="panel-head"><div><div class="detail-section-title"><span class="section-mark green">♧</span><div><h2 class="panel-title">参加メンバー <span class="muted">${e.players.length} / ${e.capacity}</span></h2><div class="panel-subtitle">${e.players.length}人参加</div></div></div></div><button class="btn btn-primary btn-sm" data-action="join" data-id="${e.id}">＋ メンバー追加</button></div><div class="detail-capacity"><div class="detail-capacity-track"><span style="width:${fill}%"></span></div><span>${e.players.length < e.min ? `開催まであと${e.min - e.players.length}人` : `定員まであと${Math.max(0, e.capacity - e.players.length)}人`}</span></div><div class="roster-list">${roster}</div></section><section class="panel detail-section"><div class="panel-head"><div class="detail-section-title"><span class="section-mark amber">⌛</span><div><h2 class="panel-title">キャンセル待ち <span class="muted">${e.waitlist.length}人</span></h2><div class="panel-subtitle">参加キャンセル時、先頭の人が自動で繰り上がります</div></div></div></div><div class="roster-list">${wait}</div></section><section class="panel detail-section"><div class="panel-head"><div class="detail-section-title"><span class="section-mark blue">⚑</span><div><h2 class="panel-title">試合結果</h2><div class="panel-subtitle">スコアを記録してチームの戦績を残す</div></div></div><button class="btn btn-light btn-sm" data-action="result" data-id="${e.id}">${e.result ? "結果を編集" : "結果を記録"}　＋</button></div>${e.result ? `<div class="result-row"><strong>${esc(TEAM_NAME)}</strong><b>${e.result.home}</b><span>—</span><b>${e.result.away}</b><strong>${esc(e.result.opponent || "対戦相手")}</strong></div>` : '<div class="section-empty-note">試合後にスコアを記録できます。</div>'}</section></div><aside class="detail-aside"><section class="panel detail-section"><div class="panel-head"><div class="detail-section-title"><span class="section-mark blue">🚃</span><div><h2 class="panel-title">アクセス</h2><div class="panel-subtitle">二子玉川駅からの電車ルート</div></div></div></div>${routeInfo(e)}</section><section class="panel detail-section expense-panel"><div class="panel-head"><div class="detail-section-title"><span class="section-mark green">￥</span><div><h2 class="panel-title">会計・精算</h2><div class="panel-subtitle">合計 ¥${yen(counts.total)} <span>·</span> 1人 ¥${yen(counts.each)}</div></div></div><button class="add-expense" title="経費を追加" data-action="expense" data-id="${e.id}">＋</button></div>${expenseRows ? `<div class="expense-rows">${expenseRows}</div>` : '<div class="section-empty-note compact-empty">経費が登録されると、参加者ごとの金額を計算します。</div>'}<div class="expense-panel-foot"><span>${paymentSummary}</span>${SHARED_MODE ? "" : `<button class="btn btn-soft btn-sm" data-action="toggle-all-paid" data-id="${e.id}">${e.players.every((p) => p.paid) ? "全員を未精算に" : "全員を精算済みに"}</button>`}</div></section>${e.description ? `<section class="panel detail-section note-panel"><div class="detail-section-title"><span class="section-mark amber">☰</span><div><h2 class="panel-title">イベントメモ</h2></div></div><p class="small-note" style="white-space:pre-wrap">${esc(e.description)}</p></section>` : ""}${sourceHref ? `<a class="source-event-link" href="${esc(sourceHref)}" target="_blank" rel="noopener noreferrer"><span><small>ORIGINAL SOURCE</small><strong>大会ページを確認</strong></span><b>↗</b></a>` : ""}<div class="detail-local-note"><span>●</span>${SHARED_MODE ? "イベント情報は全員に共有されています。" : "このイベントの情報はこのブラウザに保存されています。"}</div></aside></div>`;
+  return `<div class="detail-layout"><div class="detail-main"><section class="detail-hero"><div class="detail-hero-top"><div class="eyebrow">${esc(e.type.toUpperCase())} <span class="hero-separator">/</span> EVENT DETAILS</div><div class="detail-statuses">${badge(status)}${e.sourceStatus && statusOf(e) !== "closed" ? externalStatusMarkup(e.sourceStatus) : ""}</div></div><h2>${esc(e.title)}</h2><div class="detail-location-row"><span>◷</span><strong>${fmtDate(e.date, { year: "numeric", month: "long", day: "numeric", weekday: "short" })}　${fmtTime(e.date)}〜</strong></div><div class="detail-location-row"><span>⌖</span><strong>${esc(e.venue)}</strong>${e.address ? `<small>${esc(e.address)}</small>` : ""}</div><div class="detail-summary-strip"><div><span>参加費</span><strong>${feeLabel(e)}</strong></div><div><span>参加人数</span><strong>${e.players.length}<i> / ${e.capacity}人</i></strong></div><div><span>開催最低人数</span><strong>${e.min}<i>人</i></strong></div><div><span>キャンセル待ち</span><strong>${e.waitlist.length}<i>人</i></strong></div></div><div class="detail-hero-actions"><span>${participationLabel}</span><div><button class="btn btn-light" data-action="edit" data-id="${e.id}">イベント情報を編集</button>${status === "done" ? "" : `<button class="btn btn-lime" data-action="join" data-id="${e.id}" ${joinDisabled}>${joinButton.label}</button>`}</div></div></section>${overviewMarkup(e)}<section class="panel detail-section member-panel"><div class="panel-head"><div><div class="detail-section-title"><span class="section-mark green">♧</span><div><h2 class="panel-title">参加メンバー <span class="muted">${e.players.length} / ${e.capacity}</span></h2><div class="panel-subtitle">${e.players.length}人参加</div></div></div></div><button class="btn btn-primary btn-sm" data-action="join" data-id="${e.id}" ${joinDisabled}>${joinButton.label}</button></div><div class="detail-capacity"><div class="detail-capacity-track"><span style="width:${fill}%"></span></div><span>${e.players.length < e.min ? `開催まであと${e.min - e.players.length}人` : `定員まであと${Math.max(0, e.capacity - e.players.length)}人`}</span></div><div class="roster-list">${roster}</div></section><section class="panel detail-section"><div class="panel-head"><div class="detail-section-title"><span class="section-mark amber">⌛</span><div><h2 class="panel-title">キャンセル待ち <span class="muted">${e.waitlist.length}人</span></h2><div class="panel-subtitle">参加キャンセル時、先頭の人が自動で繰り上がります</div></div></div></div><div class="roster-list">${wait}</div></section><section class="panel detail-section"><div class="panel-head"><div class="detail-section-title"><span class="section-mark blue">⚑</span><div><h2 class="panel-title">試合結果</h2><div class="panel-subtitle">スコアを記録してチームの戦績を残す</div></div></div><button class="btn btn-light btn-sm" data-action="result" data-id="${e.id}">${e.result ? "結果を編集" : "結果を記録"}　＋</button></div>${e.result ? `<div class="result-row"><strong>${esc(TEAM_NAME)}</strong><b>${e.result.home}</b><span>—</span><b>${e.result.away}</b><strong>${esc(e.result.opponent || "対戦相手")}</strong></div>` : '<div class="section-empty-note">試合後にスコアを記録できます。</div>'}</section></div><aside class="detail-aside"><section class="panel detail-section"><div class="panel-head"><div class="detail-section-title"><span class="section-mark blue">🚃</span><div><h2 class="panel-title">アクセス</h2><div class="panel-subtitle">二子玉川駅からの電車ルート</div></div></div></div>${routeInfo(e)}</section><section class="panel detail-section expense-panel"><div class="panel-head"><div class="detail-section-title"><span class="section-mark green">￥</span><div><h2 class="panel-title">会計・精算</h2><div class="panel-subtitle">合計 ¥${yen(counts.total)} <span>·</span> 1人 ¥${yen(counts.each)}</div></div></div><button class="add-expense" title="経費を追加" data-action="expense" data-id="${e.id}">＋</button></div>${expenseRows ? `<div class="expense-rows">${expenseRows}</div>` : '<div class="section-empty-note compact-empty">経費が登録されると、参加者ごとの金額を計算します。</div>'}<div class="expense-panel-foot"><span>${paymentSummary}</span>${SHARED_MODE ? "" : `<button class="btn btn-soft btn-sm" data-action="toggle-all-paid" data-id="${e.id}">${e.players.every((p) => p.paid) ? "全員を未精算に" : "全員を精算済みに"}</button>`}</div></section>${e.description ? `<section class="panel detail-section note-panel"><div class="detail-section-title"><span class="section-mark amber">☰</span><div><h2 class="panel-title">イベントメモ</h2></div></div><p class="small-note" style="white-space:pre-wrap">${esc(e.description)}</p></section>` : ""}${sourceHref ? `<a class="source-event-link" href="${esc(sourceHref)}" target="_blank" rel="noopener noreferrer"><span><small>ORIGINAL SOURCE</small><strong>大会ページを確認</strong></span><b>↗</b></a>` : ""}<div class="detail-local-note"><span>●</span>${SHARED_MODE ? "イベント情報は全員に共有されています。" : "このイベントの情報はこのブラウザに保存されています。"}</div></aside></div>`;
 }
 function openDetail(id) {
   const e = eventById(id);
@@ -1422,6 +1480,7 @@ function handleAction(el) {
     if (!e) return;
     if (new Date(e.date) < new Date())
       return notify("終了したイベントには参加登録できません");
+    if (SHARED_MODE && !guestMode) return registerCurrentMember(e);
     return openMemberModal(e, e.players.length >= e.capacity);
   }
   if (action === "join-wait") return openMemberModal(e, true);
@@ -1786,12 +1845,7 @@ function applySharedSnapshot(snapshot, announce = false) {
   document.body.classList.remove("shared-gate-open", "guest-workspace");
   if (guestMode) document.body.classList.add("shared-guest");
   else document.body.classList.remove("shared-guest");
-  $("#storageLabel").textContent = guestMode
-    ? "ゲスト · 全員に共有"
-    : `共有中 · ${snapshot.name}`;
-  const teamLabel = document.querySelector(".team-card strong");
   const breadcrumbTeam = document.querySelector(".breadcrumb-team");
-  if (teamLabel) teamLabel.textContent = snapshot.name;
   if (breadcrumbTeam) breadcrumbTeam.textContent = snapshot.name;
   $("#accountButton").textContent = initials(sharedDisplayName());
   $("#accountButton").title = guestMode
@@ -1841,11 +1895,7 @@ async function enterSharedWorkspace() {
 }
 async function initializeSharedMode() {
   $("#accountButton").onclick = openAccountPanel;
-  if (!SHARED_MODE) {
-    $("#storageLabel").textContent = "この端末に保存 · 共有未設定";
-    return;
-  }
-  $("#storageLabel").textContent = "共有イベントを読み込み中…";
+  if (!SHARED_MODE) return;
   if (!window.MFCShared.getSession()?.access_token)
     return activateGuestWorkspace(false);
   guestMode = window.MFCShared.isAnonymous();

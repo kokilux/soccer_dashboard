@@ -144,10 +144,7 @@ test("guest mode joins the shared club and can create shared events without memb
   assert.equal(document.querySelector(".shared-team-gate"), null);
   assert.equal(document.querySelector("#createSharedTeam"), null);
   assert.equal(document.querySelector("#joinSharedTeam"), null);
-  assert.match(
-    document.querySelector("#storageLabel").textContent,
-    /全員に共有/,
-  );
+  assert.equal(document.querySelector("#storageLabel"), null);
 
   document
     .querySelector(".home-welcome [data-action='create-practice']")
@@ -354,6 +351,11 @@ test("a signed-in member can view and update only their own payment", async () =
     document.querySelector("#modalRoot .member-only-data").textContent,
     /本人のみ/,
   );
+  const registrationButton = document.querySelector(
+    "#modalRoot .member-panel [data-action='join']",
+  );
+  assert.match(registrationButton.textContent, /参加登録済み/);
+  assert.equal(registrationButton.disabled, true);
   const ownPayment = document.querySelector("#modalRoot .payment-check input");
   ownPayment.checked = true;
   ownPayment.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
@@ -367,6 +369,95 @@ test("a signed-in member can view and update only their own payment", async () =
     saved.players.find((player) => player.userId === "member-2").paid,
     false,
   );
+  dom.window.close();
+});
+
+test("signed-in member gets a self-registration CTA that registers their account directly", async () => {
+  const saves = [];
+  let revision = 1;
+  const dom = new JSDOM(html, {
+    url: "https://mfc.test/",
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+  });
+  dom.window.localStorage.setItem(
+    "mfc_auth_session_v1",
+    JSON.stringify({
+      access_token: "member-jwt",
+      refresh_token: "refresh-token",
+      user: {
+        id: "member-self",
+        email: "self@example.com",
+        user_metadata: { full_name: "MFC Member" },
+      },
+    }),
+  );
+  dom.window.MFC_SUPABASE_CONFIG = {
+    url: "https://mickey.supabase.co",
+    anonKey: "public-anon-key",
+  };
+  dom.window.fetch = async (url, options = {}) => {
+    if (String(url).endsWith("/rpc/get_or_create_club"))
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            id: "club-1",
+            name: "MICKEY FOOTBALL CLUB",
+            members: [{ id: "member-self", name: "MFC Member" }],
+            revision,
+            payload: {
+              teamMembers: [],
+              events: [
+                {
+                  id: "self-join",
+                  title: "参加登録テスト",
+                  type: "練習会",
+                  date: "2027-01-20T10:00:00+09:00",
+                  venue: "練習場",
+                  capacity: 10,
+                  min: 2,
+                  fee: 0,
+                  feeUnit: "人",
+                  players: [],
+                  waitlist: [],
+                  expenses: [],
+                },
+              ],
+            },
+          }),
+      };
+    if (String(url).endsWith("/rpc/save_team_state")) {
+      saves.push(JSON.parse(options.body).p_payload);
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ revision: ++revision }),
+      };
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  dom.window.eval(sharedScript);
+  dom.window.eval(script);
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
+  const document = dom.window.document;
+  document.querySelector("#dashboardEvents [data-open='self-join']").click();
+  const actions = document.querySelectorAll("#modalRoot [data-action='join']");
+  assert.equal(actions.length, 2);
+  assert.ok(
+    [...actions].every((button) => /参加登録/.test(button.textContent)),
+  );
+  actions[0].click();
+  assert.equal(document.querySelector("#memberNames"), null);
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
+  const savedEvent = saves
+    .at(-1)
+    .events.find((event) => event.id === "self-join");
+  assert.deepEqual(savedEvent.players, [
+    { name: "MFC Member", userId: "member-self", paid: false },
+  ]);
+  assert.match(document.querySelector("#modalRoot").textContent, /MFC Member/);
   dom.window.close();
 });
 
@@ -487,15 +578,15 @@ test("mobile navigation and scrim stay in sync", () => {
   dom.window.close();
 });
 
-test("calendar days with events have a visible marker and count", () => {
+test("calendar tournament dates show the event name and venue", () => {
   const dom = boot({
     events: [
       {
         id: "calendar-marker",
-        title: "目立つイベント",
-        type: "練習会",
+        title: "冬季フットサル大会",
+        type: "大会",
         date: "2026-12-13T10:00:00+09:00",
-        venue: "会場",
+        venue: "フロンタウン生田",
         capacity: 12,
         min: 8,
         fee: 0,
@@ -513,6 +604,18 @@ test("calendar days with events have a visible marker and count", () => {
   assert.ok(day.classList.contains("has-events"));
   assert.match(day.textContent, /\d+件/);
   assert.match(day.getAttribute("aria-label"), /予定\d+件/);
+  const dayEvents = [...day.querySelectorAll(".calendar-day-event")];
+  assert.ok(
+    dayEvents.some((event) =>
+      /冬季フットサル大会/.test(event.querySelector("strong").textContent),
+    ),
+  );
+  assert.ok(
+    dayEvents.some((event) =>
+      /フロンタウン生田/.test(event.querySelector("small").textContent),
+    ),
+  );
+  assert.ok(day.querySelector(".calendar-day-event.tournament"));
   dom.window.close();
 });
 
@@ -851,12 +954,9 @@ test("does not render duplicate dates or fake clickable team/profile controls", 
   const document = dom.window.document;
   assert.equal(document.querySelectorAll("#todayLabel").length, 1);
   assert.equal(document.querySelectorAll(".home-date").length, 0);
-  assert.equal(document.querySelector(".team-card .dots"), null);
+  assert.equal(document.querySelector(".team-card"), null);
+  assert.equal(document.querySelector(".sidebar-footer"), null);
   assert.equal(document.querySelector(".avatar").tagName, "BUTTON");
-  assert.match(
-    document.querySelector(".team-card").textContent,
-    /MICKEY FOOTBALL CLUB/,
-  );
   dom.window.close();
 });
 
