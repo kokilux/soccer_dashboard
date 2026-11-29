@@ -928,16 +928,14 @@ function renderVenueMap() {
   const events = registeredTournamentVenues();
   const markers = events.filter(validVenueCoordinates);
   el.innerHTML = heading("大会会場", "登録済み大会の会場", "チームに登録された大会すべてを地図に記録します。") +
-    `<section class="panel venue-map-panel"><div class="venue-map-summary"><strong>${markers.length}<small> / ${events.length}会場を地図に表示</small></strong><button class="btn btn-primary" id="venueMapLocate" ${markers.length < events.length ? "" : "disabled"}>会場の位置を取得</button></div><div id="venueMapCanvas" class="venue-map-canvas" role="region" aria-label="登録済み大会の会場地図"></div><p class="venue-map-attribution">地図データ © OpenStreetMap contributors</p>${events.length ? `<div class="venue-map-list">${events.map((event) => `<article class="venue-map-row"><span class="venue-map-pin">⌖</span><div><strong>${esc(event.title)}</strong><p>${esc(event.venue)}${event.address ? ` · ${esc(event.address)}` : ""}</p><small>${esc(fmtDate(event.date, { year: "numeric", month: "long", day: "numeric" }))} · ${validVenueCoordinates(event) ? "地図に表示中" : "位置情報未取得"}</small></div><button type="button" class="btn btn-light btn-sm" data-open="${esc(event.id)}">詳細</button></article>`).join("")}</div>` : `<div class="empty-state"><div class="empty-icon">⌖</div><strong>登録済みの大会はまだありません</strong><p>大会を登録すると、参加状況にかかわらず会場を地図に記録できます。</p></div>`}</section>`;
+    `<section class="panel venue-map-panel"><div class="venue-map-summary"><strong>${markers.length}<small> / ${events.length}会場を地図に表示</small></strong><button class="btn btn-primary" id="venueMapLocate" ${markers.length < events.length ? "" : "disabled"}>会場の位置を取得</button></div><div id="venueMapCanvas" class="venue-map-canvas" role="region" aria-label="登録済み大会の会場地図"></div><p class="venue-map-attribution">地図データ © OpenStreetMap contributors</p>${events.length ? `<div class="venue-map-list">${events.map((event) => `<article class="venue-map-row"><span class="venue-map-pin">⌖</span><div><strong>${esc(event.title)}</strong><p>${esc(event.venue)}${event.address ? ` · ${esc(event.address)}` : ""}</p><small>${esc(fmtDate(event.date, { year: "numeric", month: "long", day: "numeric" }))} · ${validVenueCoordinates(event) ? "地図に表示中" : event.locationError ? `位置検索に失敗：${esc(event.locationError)}` : "位置を確認中"}</small></div><button type="button" class="btn btn-light btn-sm" data-open="${esc(event.id)}">詳細</button></article>`).join("")}</div>` : `<div class="empty-state"><div class="empty-icon">⌖</div><strong>登録済みの大会はまだありません</strong><p>大会を登録すると、参加状況にかかわらず会場を地図に記録できます。</p></div>`}</section>`;
   const locateButton = $("#venueMapLocate");
   if (locateButton) locateButton.onclick = () => locateTournamentVenues(events);
   if (activeView === "map") {
     drawVenueMap(markers);
     if (!venueAutoLookupDone) {
       venueAutoLookupDone = true;
-      const pending = events
-        .filter((event) => !validVenueCoordinates(event) && !event.locationError)
-        .slice(0, 9);
+      const pending = events.filter((event) => !validVenueCoordinates(event)).slice(0, 9);
       if (pending.length && typeof fetch === "function")
         void locateTournamentVenues(pending);
     }
@@ -951,9 +949,11 @@ async function locateTournamentVenues(events) {
   const canvas = $("#venueMapCanvas");
   if (canvas) canvas.innerHTML = '<div class="venue-map-empty">住所から会場の位置を確認しています…</div>';
   const unresolved = events.filter((event) => !validVenueCoordinates(event));
-  const neverTried = unresolved.filter((event) => !event.locationError);
+  const batch = [
+    ...unresolved.filter((event) => !event.locationError),
+    ...unresolved.filter((event) => event.locationError),
+  ].slice(0, 9);
   try {
-    const batch = (neverTried.length ? neverTried : unresolved).slice(0, 9);
     if (batch.length) {
       const response = await fetch("/api/venue-geocode", {
         method: "POST",
@@ -970,6 +970,7 @@ async function locateTournamentVenues(events) {
           event.longitude = Number(result.longitude);
           event.locationLabel = String(result.label || event.venue).slice(0, 160);
           event.locationProvider = String(result.provider || "OpenStreetMap");
+          delete event.locationError;
         } else event.locationError = String(result?.error || "位置を特定できませんでした。");
       }
     }
@@ -988,7 +989,16 @@ async function drawVenueMap(events) {
   const canvas = $("#venueMapCanvas");
   if (!canvas) return;
   if (!events.length) {
-    canvas.innerHTML = '<div class="venue-map-empty">位置情報がある会場はまだありません。</div>';
+    const tournaments = registeredTournamentVenues();
+    const failed = tournaments.some(
+      (event) => event.locationError && !validVenueCoordinates(event),
+    );
+    const message = !tournaments.length
+      ? "登録済みの大会がありません。"
+      : failed
+        ? "会場位置を取得できませんでした。住所・会場名を確認して再検索してください。"
+        : "住所から会場の位置を確認しています…";
+    canvas.innerHTML = `<div class="venue-map-empty">${message}</div>`;
     return;
   }
   try {

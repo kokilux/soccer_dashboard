@@ -71,6 +71,10 @@ test("API geocodes a venue and returns an estimated route", async () => {
     assert.equal(result.body.route.durationMinutes, 40);
     assert.equal(result.body.route.distanceKm, 14.2);
     assert.equal(requests.length, 2);
+    assert.equal(requests[0].hostname, "photon.komoot.io");
+    assert.equal(requests[0].searchParams.get("zoom"), null);
+    assert.equal(requests[0].searchParams.get("lang"), null);
+    assert.equal(requests[0].searchParams.get("q"), "横浜市港北区のフットサル会場");
     assert.equal(requests[1].hostname, "routing.openstreetmap.de");
   } finally {
     global.fetch = originalFetch;

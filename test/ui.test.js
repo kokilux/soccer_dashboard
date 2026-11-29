@@ -1209,7 +1209,27 @@ test("escapes shared event IDs before rendering them into HTML attributes", () =
 });
 
 test("automatically geocodes tournament venues when the map is first opened", async () => {
-  const dom = boot({ currentUser: "メンバー", events: [] });
+  const dom = boot({
+    currentUser: "メンバー",
+    events: [
+      {
+        id: "stale-geocode",
+        title: "検索失敗済み大会",
+        type: "大会",
+        date: "2027-02-01T09:00:00+09:00",
+        venue: "スタジアム",
+        address: "東京都調布市",
+        capacity: 12,
+        min: 1,
+        fee: 0,
+        feeUnit: "人",
+        players: [],
+        waitlist: [],
+        expenses: [],
+        locationError: "Route provider returned 400",
+      },
+    ],
+  });
   const requests = [];
   dom.window.fetch = async (url, options) => {
     requests.push({ url, body: JSON.parse(options.body) });
@@ -1231,9 +1251,14 @@ test("automatically geocodes tournament venues when the map is first opened", as
   assert.equal(requests.length, 1);
   assert.equal(requests[0].url, "/api/venue-geocode");
   assert.ok(requests[0].body.venues.some((venue) => venue.address));
+  assert.ok(requests[0].body.venues.some((venue) => venue.id === "stale-geocode"));
   const saved = JSON.parse(dom.window.localStorage.getItem("playbook_mvp_v1"));
   const tournaments = saved.events.filter((event) => event.type === "大会");
   assert.ok(tournaments.length > 0);
   assert.ok(tournaments.every((event) => Number.isFinite(event.latitude)));
+  assert.equal(
+    tournaments.find((event) => event.id === "stale-geocode").locationError,
+    undefined,
+  );
   dom.window.close();
 });
