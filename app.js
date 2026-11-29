@@ -1,7 +1,16 @@
 const STORE = "playbook_mvp_v1";
+const GUEST_STORE = "mfc_guest_data_v1";
+const GUEST_MODE_KEY = "mfc_guest_mode_v1";
 const TEAM_NAME = "Mickey Football Club";
 const SHARED_MODE = Boolean(window.MFCShared?.isConfigured());
 const initial = { events: [], currentUser: "健太", teamMembers: [] };
+let guestMode = SHARED_MODE && localStorage.getItem(GUEST_MODE_KEY) === "1";
+let guestData = null;
+try {
+  guestData = JSON.parse(localStorage.getItem(GUEST_STORE) || "null");
+} catch {
+  guestData = null;
+}
 let sharedTeam = null;
 let sharedSaveQueue = Promise.resolve();
 let sharedSavePending = 0;
@@ -69,8 +78,11 @@ try {
 } catch {
   localMigrationState = null;
 }
-state =
-  SHARED_MODE || !localMigrationState ? { ...initial } : localMigrationState;
+state = guestMode
+  ? guestData || { ...initial, currentUser: "ゲスト" }
+  : SHARED_MODE || !localMigrationState
+    ? { ...initial }
+    : localMigrationState;
 if (!state || typeof state !== "object" || Array.isArray(state))
   state = { ...initial };
 let dataChanged = false;
@@ -398,6 +410,16 @@ const externalStatusMarkup = (s) =>
   `<span class="external-flag ${/受付終了|完売|満席/.test(s) ? "tag-closed" : /残り|あと|待ち/.test(s) ? "tag-wait" : "tag-open"}">公式：${esc(s)}</span>`;
 const eventById = (id) => state.events.find((e) => e.id === id);
 function persist() {
+  if (guestMode) {
+    try {
+      localStorage.setItem(GUEST_STORE, JSON.stringify(state));
+      return true;
+    } catch (error) {
+      console.error("Guest workspace could not save browser storage", error);
+      notify("保存できませんでした。端末の空き容量をご確認ください。");
+      return false;
+    }
+  }
   if (SHARED_MODE) {
     if (!sharedTeam) {
       notify("共有チームに接続してから保存してください。");
@@ -1652,11 +1674,80 @@ function setSharedGateMessage(text, isError = false) {
   message.textContent = text;
   message.classList.toggle("is-error", isError);
 }
+function createGuestDemoState() {
+  return {
+    ...initial,
+    currentUser: "ゲスト",
+    teamMembers: ["ゲスト", "メンバーA", "メンバーB"],
+    events: [
+      {
+        id: "guest-demo-practice",
+        title: "ゲスト体験：チーム練習会",
+        type: "練習会",
+        date: new Date(Date.now() + 14 * 86400000).toISOString(),
+        venue: "ゲスト体験用会場（サンプル）",
+        address: "",
+        capacity: 12,
+        min: 4,
+        fee: 1000,
+        feeUnit: "人",
+        organizer: "ゲスト",
+        description:
+          "ゲストモードのサンプル予定です。作成・編集・参加登録・経費入力を自由に試せます。",
+        players: [
+          { name: "メンバーA", paid: false },
+          { name: "メンバーB", paid: true },
+        ],
+        waitlist: [],
+        expenses: [{ label: "会場利用料", amount: 8000, payer: "ゲスト" }],
+      },
+    ],
+  };
+}
+function activateGuestWorkspace(showNotice = true) {
+  guestMode = true;
+  try {
+    localStorage.setItem(GUEST_MODE_KEY, "1");
+  } catch {
+    // The session remains usable even when browser storage is unavailable.
+  }
+  state = normalizeSharedPayload(guestData || createGuestDemoState(), "ゲスト");
+  guestData = state;
+  persist();
+  const gate = $("#sharedGate");
+  gate.hidden = true;
+  document.body.classList.remove("shared-gate-open");
+  document.body.classList.add("guest-workspace");
+  $("#storageLabel").textContent = "ゲスト · この端末のみ";
+  const teamLabel = document.querySelector(".team-card strong");
+  const breadcrumbTeam = document.querySelector(".breadcrumb-team");
+  const teamCaption = document.querySelector(".team-card small");
+  if (teamLabel) teamLabel.textContent = "ゲスト体験";
+  if (breadcrumbTeam) breadcrumbTeam.textContent = "ゲスト（端末のみ）";
+  if (teamCaption) teamCaption.textContent = "変更はこの端末に保存";
+  $("#accountButton").textContent = "G";
+  $("#accountButton").title = "ゲストモード・共有アカウント設定";
+  render();
+  if (showNotice)
+    notify("ゲストモードです。変更はこの端末だけに保存されます。");
+}
+function switchGuestToAccount() {
+  guestMode = false;
+  try {
+    localStorage.removeItem(GUEST_MODE_KEY);
+  } catch {
+    // Continue to the sign-in screen even when storage is unavailable.
+  }
+  closeModal();
+  document.body.classList.remove("guest-workspace");
+  showSharedAuthGate("ログインすると共有チームに参加できます。");
+}
 function showSharedAuthGate(message = "") {
   const gate = $("#sharedGate");
   gate.hidden = false;
   document.body.classList.add("shared-gate-open");
-  gate.innerHTML = `<div class="shared-gate-card"><div class="eyebrow">MICKEY FOOTBALL CLUB · SHARED</div><div class="shared-gate-mark">MFC</div><h1>チームの予定を共有</h1><p class="shared-gate-intro">メールアドレスでログインして、メンバーと同じ予定・参加状況を使えます。</p><form id="sharedLoginForm" class="shared-auth-form"><label>メールアドレス<input class="form-input" id="sharedEmail" type="email" autocomplete="email" required placeholder="you@example.com"></label><label>パスワード<input class="form-input" id="sharedPassword" type="password" autocomplete="current-password" minlength="8" required placeholder="8文字以上"></label><label>新規登録時の表示名 <span>（任意）</span><input class="form-input" id="sharedDisplayName" autocomplete="name" maxlength="32" placeholder="例：健太"></label><div class="shared-auth-actions"><button class="btn btn-primary" type="submit">ログイン</button><button class="btn btn-light" type="button" id="sharedSignup">アカウント登録</button></div></form><p id="sharedGateMessage" class="shared-gate-message" role="status">${esc(message)}</p><small class="shared-gate-footnote">共有データはメンバー限定。アカウント作成時に確認メールが届く場合があります。</small></div>`;
+  gate.innerHTML = `<div class="shared-gate-card"><div class="eyebrow">MICKEY FOOTBALL CLUB · SHARED</div><div class="shared-gate-mark">MFC</div><h1>チームの予定を共有</h1><p class="shared-gate-intro">メールアドレスでログインして、メンバーと同じ予定・参加状況を使えます。</p><form id="sharedLoginForm" class="shared-auth-form"><label>メールアドレス<input class="form-input" id="sharedEmail" type="email" autocomplete="email" required placeholder="you@example.com"></label><label>パスワード<input class="form-input" id="sharedPassword" type="password" autocomplete="current-password" minlength="8" required placeholder="8文字以上"></label><label>新規登録時の表示名 <span>（任意）</span><input class="form-input" id="sharedDisplayName" autocomplete="name" maxlength="32" placeholder="例：健太"></label><div class="shared-auth-actions"><button class="btn btn-primary" type="submit">ログイン</button><button class="btn btn-light" type="button" id="sharedSignup">アカウント登録</button></div></form><div class="guest-mode-choice"><p>アカウント登録前に、サンプルデータで操作を試せます。</p><button class="btn btn-light" type="button" id="sharedGuestMode">ゲストとして試す</button><small>ゲストの変更はこの端末だけに保存され、共有チームには反映されません。</small></div><p id="sharedGateMessage" class="shared-gate-message" role="status">${esc(message)}</p><small class="shared-gate-footnote">共有チームへの参加・編集にはアカウントが必要です。</small></div>`;
+  $("#sharedGuestMode").onclick = () => activateGuestWorkspace();
   $("#sharedLoginForm").onsubmit = async (event) => {
     event.preventDefault();
     const email = $("#sharedEmail").value.trim();
@@ -1789,7 +1880,7 @@ function applySharedSnapshot(snapshot, announce = false) {
   sharedTeam = snapshot;
   state = normalizeSharedPayload(snapshot.payload, sharedDisplayName());
   $("#sharedGate").hidden = true;
-  document.body.classList.remove("shared-gate-open");
+  document.body.classList.remove("shared-gate-open", "guest-workspace");
   $("#storageLabel").textContent = `共有中 · ${snapshot.name}`;
   const teamLabel = document.querySelector(".team-card strong");
   const breadcrumbTeam = document.querySelector(".breadcrumb-team");
@@ -1847,11 +1938,25 @@ async function initializeSharedMode() {
     $("#storageLabel").textContent = "この端末に保存 · 共有未設定";
     return;
   }
+  if (guestMode) {
+    activateGuestWorkspace(false);
+    return;
+  }
   $("#storageLabel").textContent = "共有に接続中…";
   if (!window.MFCShared.getSession()?.access_token) return showSharedAuthGate();
   await enterSharedWorkspace();
 }
 function openAccountPanel() {
+  if (guestMode) {
+    openModal(
+      "ゲストモード",
+      "ゲスト体験",
+      '<div class="shared-settings-copy"><p>現在の変更はこの端末のブラウザにのみ保存されています。共有チームには反映されません。</p><p>共有チームの予定を見る・編集するには、アカウントでログインしてください。</p></div>',
+      '<button class="btn btn-light" data-close>このまま使う</button><button class="btn btn-primary" id="guestSwitchToAccount">ログイン・共有に切り替える</button>',
+    );
+    $("#guestSwitchToAccount").onclick = switchGuestToAccount;
+    return;
+  }
   if (!SHARED_MODE) {
     openModal(
       "チーム共有を設定",

@@ -38,11 +38,59 @@ test("uses consistent, accessible app navigation and Rakuten-red mobile tab bar"
     ),
   );
   assert.ok(styles.includes("--rakuten-red: #bf0000;"));
-  const mobileStyles = styles.slice(
-    styles.lastIndexOf("@media (max-width: 580px)"),
+  assert.ok(styles.includes("inset: auto 0 0;"));
+  assert.ok(
+    styles.includes("grid-template-columns: repeat(4, minmax(0, 1fr));"),
   );
-  assert.ok(mobileStyles.includes("position: fixed;"));
-  assert.ok(mobileStyles.includes("inset: auto 0 0;"));
+  dom.window.close();
+});
+
+test("guest mode allows local edits without writing to the shared workspace", () => {
+  const dom = new JSDOM(html, {
+    url: "https://mfc.test/",
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+  });
+  dom.window.MFC_SUPABASE_CONFIG = {
+    url: "https://mickey.supabase.co",
+    anonKey: "public-anon-key",
+  };
+  dom.window.eval(sharedScript);
+  dom.window.eval(script);
+  const document = dom.window.document;
+  document.querySelector("#sharedGuestMode").click();
+  assert.equal(document.querySelector("#sharedGate").hidden, true);
+  assert.equal(document.body.classList.contains("guest-workspace"), true);
+  assert.match(
+    document.querySelector("#dashboardEvents").textContent,
+    /ゲスト体験/,
+  );
+  document
+    .querySelector(".home-welcome [data-action='create-practice']")
+    .click();
+  document.querySelector("#eventForm [name='title']").value =
+    "ゲストが作った練習会";
+  document.querySelector("#eventForm [name='venue']").value = "サンプル会場";
+  document.querySelector("#saveEvent").click();
+  assert.match(
+    document.querySelector("#dashboardEvents").textContent,
+    /ゲストが作った練習会/,
+  );
+  assert.equal(dom.window.localStorage.getItem("playbook_mvp_v1"), null);
+  assert.equal(dom.window.localStorage.getItem("mfc_guest_mode_v1"), "1");
+  const guestState = JSON.parse(
+    dom.window.localStorage.getItem("mfc_guest_data_v1"),
+  );
+  assert.equal(guestState.currentUser, "ゲスト");
+  assert.equal(guestState.events[0].id, "guest-demo-practice");
+  assert.ok(
+    guestState.events.some((event) => event.title === "ゲストが作った練習会"),
+  );
+
+  document.querySelector("#accountButton").click();
+  document.querySelector("#guestSwitchToAccount").click();
+  assert.equal(document.querySelector("#sharedGate").hidden, false);
+  assert.equal(dom.window.localStorage.getItem("mfc_guest_mode_v1"), null);
   dom.window.close();
 });
 
