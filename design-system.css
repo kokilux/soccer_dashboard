@@ -2718,6 +2718,7 @@ label {
   color: #565d67;
   font-size: 10px;
   line-height: 1.55;
+  white-space: pre-line;
 }
 .shared-gate-message:empty {
   display: none;

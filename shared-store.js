@@ -62,7 +62,7 @@
           `共有データへの接続に失敗しました (${response.status})`,
       );
       error.status = response.status;
-      error.code = payload.code;
+      error.code = payload.code || payload.error_code || "";
       throw error;
     }
     return payload;
