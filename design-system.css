@@ -3166,3 +3166,15 @@ label {
     margin: 0 12px 12px;
   }
 }
+.shared-forgot-password {
+  justify-self: end;
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  color: #9d1423;
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+.shared-forgot-password:hover { text-decoration: underline; }
+.shared-gate [hidden] { display: none !important; }
