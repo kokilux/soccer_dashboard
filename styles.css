@@ -2870,3 +2870,49 @@ body {
 .result-match-heading > span { color: #737b76; font-weight: 500; }
 .result-match-card .result-row { margin-top: 8px; }
 .result-match-card .goal-scorers-field { margin-top: 8px; }
+
+/* Team records: rankings, event attendance, tournament recaps and MVP voting */
+.records-section { margin: 22px 0 30px; }
+.records-section-title { display: flex; align-items: end; justify-content: space-between; margin: 0 0 12px; }
+.records-section-title h2 { margin: 3px 0 4px; font-size: 19px; }
+.records-section-title p, .records-note { margin: 0; color: #78817c; font-size: 12px; }
+.leaderboard-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.leaderboard-card, .attendance-panel { padding: 18px; }
+.leaderboard-card h3 { margin: 0 0 12px; color: #26352e; font-size: 14px; }
+.record-ranking, .mvp-tally { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.record-ranking li { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 44px; padding: 7px 10px; border-radius: 9px; background: #f7f8f7; }
+.record-rank { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: #e9eee9; color: #556158; font-size: 12px; font-weight: 800; }
+.record-ranking li:nth-child(1) .record-rank { background: #fff0c2; color: #956b00; }
+.record-ranking li strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.record-ranking li > b { color: #176e49; font-size: 17px; }
+.record-ranking li > b small { margin-left: 3px; color: #7d8580; font-size: 10px; }
+.record-empty { padding: 18px 8px; color: #848b87; font-size: 12px; text-align: center; }
+.record-empty.compact { padding: 10px 4px; }
+.attendance-ranking li { grid-template-columns: 30px minmax(0, 1fr) auto auto; }
+.attendance-count { color: #747d77; font-size: 11px; }
+.records-note { margin-bottom: 12px; }
+.recap-grid { display: grid; gap: 14px; }
+.recap-card { padding: 18px; }
+.recap-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding-bottom: 13px; border-bottom: 1px solid #eceeec; }
+.recap-card-head h3 { margin: 4px 0; font-size: 16px; }
+.recap-card-head p { margin: 0; color: #777f7a; font-size: 11px; }
+.recap-section { padding-top: 13px; }
+.recap-section h4 { margin: 0 0 8px; color: #36433b; font-size: 12px; }
+.recap-section h4 span { margin-left: 5px; color: #929994; font-size: 10px; font-weight: 500; }
+.recap-scores { display: grid; gap: 6px; }
+.recap-scores > div { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 11px; border-radius: 8px; background: #f7f8f7; }
+.recap-scores span { color: #656e68; font-size: 11px; }
+.recap-scores strong { color: #176e49; font-size: 15px; white-space: nowrap; }
+.mvp-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.mvp-section-heading h4 { margin-bottom: 8px; }
+.mvp-tally { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+.mvp-tally li { display: flex; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 8px; background: #fff8e6; color: #4d4637; font-size: 12px; }
+.mvp-tally li b { color: #a57608; white-space: nowrap; }
+@media (max-width: 640px) {
+  .leaderboard-grid { grid-template-columns: 1fr; }
+  .records-section-title h2 { font-size: 17px; }
+  .leaderboard-card, .attendance-panel, .recap-card { padding: 14px; }
+  .attendance-ranking li { grid-template-columns: 26px minmax(0, 1fr) auto; gap: 7px; }
+  .attendance-ranking li > b { grid-column: 2 / -1; justify-self: end; }
+  .attendance-count { white-space: nowrap; }
+}
