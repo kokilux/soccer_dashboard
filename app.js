@@ -2188,6 +2188,26 @@ function normalizeSharedPayload(payload, displayName = sharedDisplayName()) {
       }),
   };
 }
+function loginErrorMessage(error) {
+  const code = String(error?.code || "").toLowerCase();
+  const message = String(error?.message || "");
+  const detail = code ? `\nエラーコード: ${code}` : message ? `\n詳細: ${message}` : "";
+  if (["invalid_credentials", "invalid_grant", "user_not_found"].includes(code) || /invalid login credentials|invalid email or password/i.test(message))
+    return `メールアドレスまたはパスワードが正しくありません。入力内容を確認するか、「パスワードを忘れた方」から再設定してください。${detail}`;
+  if (["email_not_confirmed", "email_unverified"].includes(code) || /email not confirmed|email address not confirmed/i.test(message))
+    return `メールアドレスの確認がまだ完了していません。登録時の確認メールにあるリンクを開いてください。見当たらない場合は迷惑メールもご確認ください。${detail}`;
+  if (["user_banned", "user_disabled"].includes(code) || /user .*banned|account.*disabled/i.test(message))
+    return `このアカウントは現在ログインできない状態です。チーム管理者にお問い合わせください。${detail}`;
+  if (["over_request_rate_limit", "over_email_send_rate_limit", "too_many_requests"].includes(code) || error?.status === 429)
+    return `ログイン試行が短時間に集中しています。少し待ってからもう一度お試しください。${detail}`;
+  if (/failed to fetch|networkerror|network request failed|fetch failed/i.test(message))
+    return `サーバーに接続できませんでした。インターネット接続を確認して、もう一度お試しください。${detail}`;
+  if (error?.status === 401 || /invalid api key|apikey/i.test(message))
+    return `認証サービスの設定でログインを確認できませんでした。時間をおいて再試行し、解決しない場合は管理者にお問い合わせください。${detail}`;
+  if (error?.status >= 500)
+    return `認証サービスで一時的なエラーが発生しました。少し待ってからもう一度お試しください。${detail}`;
+  return `ログインできませんでした。メールアドレスとパスワードを確認してください。${detail}`;
+}
 function setSharedGateMessage(text, isError = false) {
   const message = $("#sharedGateMessage");
   if (!message) return;
@@ -2331,7 +2351,7 @@ function showSharedAuthGate(message = "", setupFailure = false, recoveryMode = f
       await window.MFCShared.signIn(email, password);
       await enterSharedWorkspace();
     } catch (error) {
-      setSharedGateMessage(error.message, true);
+      setSharedGateMessage(loginErrorMessage(error), true);
     } finally {
       button.disabled = false;
     }

@@ -1714,3 +1714,53 @@ test("a recovery link lets a member set and confirm a new password", async () =>
   assert.equal(dom.window.location.hash, "");
   dom.window.close();
 });
+
+test("login errors explain incorrect credentials, unconfirmed email, and rate limits", async () => {
+  let nextAuthError = {
+    code: "invalid_credentials",
+    message: "Invalid login credentials",
+    status: 400,
+  };
+  const dom = new JSDOM(html, {
+    url: "https://mfc.test/",
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+  });
+  dom.window.MFC_SUPABASE_CONFIG = {
+    url: "https://mickey.supabase.co",
+    anonKey: "public-anon-key",
+  };
+  dom.window.fetch = async (url) => {
+    if (String(url).endsWith("/auth/v1/signup"))
+      return { ok: false, status: 400, text: async () => JSON.stringify({ message: "Anonymous signups disabled" }) };
+    if (String(url).includes("/auth/v1/token?grant_type=password"))
+      return { ok: false, status: nextAuthError.status, text: async () => JSON.stringify(nextAuthError) };
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  dom.window.eval(sharedScript);
+  dom.window.eval(script);
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
+  const document = dom.window.document;
+  document.querySelector("#loginEmail").value = "member@example.com";
+  document.querySelector("#loginPassword").value = "wrong-password";
+  await document.querySelector("#sharedLoginForm").onsubmit(
+    new dom.window.Event("submit", { cancelable: true }),
+  );
+  assert.match(document.querySelector("#sharedGateMessage").textContent, /メールアドレスまたはパスワードが正しくありません/);
+  assert.match(document.querySelector("#sharedGateMessage").textContent, /パスワードを忘れた方/);
+  assert.match(document.querySelector("#sharedGateMessage").textContent, /invalid_credentials/);
+
+  nextAuthError = { code: "email_not_confirmed", message: "Email not confirmed", status: 400 };
+  await document.querySelector("#sharedLoginForm").onsubmit(
+    new dom.window.Event("submit", { cancelable: true }),
+  );
+  assert.match(document.querySelector("#sharedGateMessage").textContent, /確認メール/);
+  assert.match(document.querySelector("#sharedGateMessage").textContent, /email_not_confirmed/);
+
+  nextAuthError = { code: "over_request_rate_limit", message: "Too many requests", status: 429 };
+  await document.querySelector("#sharedLoginForm").onsubmit(
+    new dom.window.Event("submit", { cancelable: true }),
+  );
+  assert.match(document.querySelector("#sharedGateMessage").textContent, /少し待ってから/);
+  dom.window.close();
+});
