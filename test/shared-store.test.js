@@ -151,3 +151,38 @@ test("guest signs in anonymously and loads the single fixed club workspace", asy
   );
   dom.window.close();
 });
+
+test("sends password recovery emails and updates a password with the recovery access token", async () => {
+  const calls = [];
+  const dom = boot(async (url, options = {}) => {
+    calls.push({ url: String(url), options });
+    return jsonResponse({});
+  });
+  const shared = dom.window.MFCShared;
+  await shared.requestPasswordReset(
+    "member@example.com",
+    "https://playbook.example/reset",
+  );
+  await shared.updatePassword("new-password-123", "recovery-access-token");
+  assert.equal(calls[0].url, "https://mickey.supabase.co/auth/v1/recover");
+  assert.deepEqual(JSON.parse(calls[0].options.body), {
+    email: "member@example.com",
+    redirect_to: "https://playbook.example/reset",
+  });
+  assert.equal(calls[1].url, "https://mickey.supabase.co/auth/v1/user");
+  assert.equal(calls[1].options.method, "PUT");
+  assert.equal(calls[1].options.headers.Authorization, "Bearer recovery-access-token");
+  assert.deepEqual(JSON.parse(calls[1].options.body), {
+    password: "new-password-123",
+  });
+  dom.window.close();
+});
+
+test("cannot update a password without an access token", async () => {
+  const dom = boot(async () => jsonResponse({}));
+  await assert.rejects(
+    dom.window.MFCShared.updatePassword("new-password-123"),
+    /再設定リンクが無効/,
+  );
+  dom.window.close();
+});

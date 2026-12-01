@@ -1638,3 +1638,79 @@ test("team records aggregate goal and attendance rankings, tournament recaps, an
   assert.match(document.querySelector("#view-records").textContent, /1票/);
   dom.window.close();
 });
+
+test("members can request a password reset email from the login form", async () => {
+  const calls = [];
+  const dom = new JSDOM(html, {
+    url: "https://mfc.test/",
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+  });
+  dom.window.MFC_SUPABASE_CONFIG = {
+    url: "https://mickey.supabase.co",
+    anonKey: "public-anon-key",
+  };
+  dom.window.fetch = async (url, options = {}) => {
+    calls.push({ url: String(url), options });
+    if (String(url).endsWith("/auth/v1/signup"))
+      return { ok: false, status: 400, text: async () => JSON.stringify({ message: "Anonymous signups disabled" }) };
+    if (String(url).endsWith("/auth/v1/recover"))
+      return { ok: true, status: 200, text: async () => "" };
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  dom.window.eval(sharedScript);
+  dom.window.eval(script);
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
+  const document = dom.window.document;
+  assert.equal(document.querySelector("#sharedGate").hidden, false);
+  document.querySelector("#loginEmail").value = "member@example.com";
+  document.querySelector("#forgotPasswordButton").click();
+  assert.equal(document.querySelector("#resetEmail").value, "member@example.com");
+  document.querySelector("#sharedRecoveryRequestForm").onsubmit(
+    new dom.window.Event("submit", { cancelable: true }),
+  );
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
+  const recoveryCall = calls.find((call) => call.url.endsWith("/auth/v1/recover"));
+  assert.ok(recoveryCall);
+  assert.deepEqual(JSON.parse(recoveryCall.options.body), {
+    email: "member@example.com",
+    redirect_to: "https://mfc.test/",
+  });
+  assert.match(document.querySelector("#sharedGateMessage").textContent, /再設定リンクをメールで送信しました/);
+  dom.window.close();
+});
+
+test("a recovery link lets a member set and confirm a new password", async () => {
+  const calls = [];
+  const dom = new JSDOM(html, {
+    url: "https://mfc.test/#access_token=recovery-token&type=recovery",
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+  });
+  dom.window.MFC_SUPABASE_CONFIG = {
+    url: "https://mickey.supabase.co",
+    anonKey: "public-anon-key",
+  };
+  dom.window.fetch = async (url, options = {}) => {
+    calls.push({ url: String(url), options });
+    return { ok: true, status: 200, text: async () => JSON.stringify({ id: "member-1" }) };
+  };
+  dom.window.eval(sharedScript);
+  dom.window.eval(script);
+  const document = dom.window.document;
+  assert.equal(document.querySelector("#sharedGate").hidden, false);
+  assert.equal(document.querySelector("#sharedRecoveryCompleteForm").hidden, false);
+  document.querySelector("#recoveryPassword").value = "new-password-123";
+  document.querySelector("#recoveryPasswordConfirm").value = "new-password-123";
+  await document.querySelector("#sharedRecoveryCompleteForm").onsubmit(
+    new dom.window.Event("submit", { cancelable: true }),
+  );
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "https://mickey.supabase.co/auth/v1/user");
+  assert.equal(calls[0].options.headers.Authorization, "Bearer recovery-token");
+  assert.deepEqual(JSON.parse(calls[0].options.body), { password: "new-password-123" });
+  assert.match(document.querySelector("#sharedGateMessage").textContent, /パスワードを変更しました/);
+  assert.equal(document.querySelector("#sharedLoginForm").hidden, false);
+  assert.equal(dom.window.location.hash, "");
+  dom.window.close();
+});

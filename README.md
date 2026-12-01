@@ -21,6 +21,7 @@ npx vercel dev --listen 0.0.0.0:3000
 2. Supabaseの **Authentication → Sign In / Providers → Anonymous Sign-ins** を有効にします（ゲスト用）。
 3. `supabase-config.js` の `url` と `anonKey` にProject URLとPublishable/anon keyを設定します。**service_role/secret keyは設定しないでください。**
 4. Vercelへデプロイします。アプリを開くとゲストとして自動接続し、イベントは全員に共有されます。メンバー機能にはメールアカウントでログインします。
+5. パスワード再設定メールを利用する場合は、Supabaseの **Authentication → URL Configuration → Redirect URLs** にアプリのURL（本番URLと必要なPreview URL）を登録してください。ログイン画面の「パスワードを忘れた方」から再設定メールを送り、メール内リンク先で新しいパスワードを設定できます。
 
 「`get_or_create_club` が schema cache にない」と表示された場合、共有先プロジェクトで移行SQLが未適用、またはPostgRESTのキャッシュ更新待ちです。SQL Editorで `supabase/single-club-guest-migration.sql` を実行してください。末尾の通知でRPCスキーマキャッシュを更新します。その後アプリの「設定後にもう一度接続」を押します。
 

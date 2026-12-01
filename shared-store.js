@@ -130,6 +130,25 @@
     return value;
   }
 
+  async function requestPasswordReset(email, redirectTo = window.location.origin + window.location.pathname) {
+    const response = await fetch(`${baseUrl()}/auth/v1/recover`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ email: email.trim(), redirect_to: redirectTo }),
+    });
+    return readResponse(response);
+  }
+
+  async function updatePassword(password, accessToken = session?.access_token) {
+    if (!accessToken) throw new Error("パスワード再設定リンクが無効です。再設定メールをもう一度送信してください。");
+    const response = await fetch(`${baseUrl()}/auth/v1/user`, {
+      method: "PUT",
+      headers: authHeaders(accessToken),
+      body: JSON.stringify({ password }),
+    });
+    return readResponse(response);
+  }
+
   async function signInAnonymously() {
     const value = await authRequest("signup", {
       data: { full_name: "ゲスト" },
@@ -203,6 +222,8 @@
     getActiveTeam,
     signUp,
     signIn,
+    requestPasswordReset,
+    updatePassword,
     signInAnonymously,
     isAnonymous,
     signOut,

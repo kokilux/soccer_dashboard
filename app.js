@@ -2240,18 +2240,76 @@ function setSharedAuthMode(mode) {
   signupTab.setAttribute("aria-selected", String(isSignup));
   loginForm.hidden = isSignup;
   signupForm.hidden = !isSignup;
+  if ($("#sharedRecoveryRequestForm")) $("#sharedRecoveryRequestForm").hidden = true;
+  if ($("#sharedRecoveryCompleteForm")) $("#sharedRecoveryCompleteForm").hidden = true;
+  if ($(".shared-auth-tabs")) $(".shared-auth-tabs").hidden = false;
+  if ($(".shared-guest-entry")) $(".shared-guest-entry").hidden = false;
   setSharedGateMessage("");
   const activeInput = isSignup ? $("#signupDisplayName") : $("#loginEmail");
   activeInput?.focus();
 }
-function showSharedAuthGate(message = "", setupFailure = false) {
+function showSharedAuthGate(message = "", setupFailure = false, recoveryMode = false, recoveryToken = "") {
   const gate = $("#sharedGate");
   gate.hidden = false;
   document.body.classList.add("shared-gate-open");
-  gate.innerHTML = `<div class="shared-gate-card"><aside class="shared-gate-brand"><div class="shared-gate-brand-top"><span class="shared-gate-mark">MFC</span><span class="shared-gate-kicker">MICKEY FOOTBALL CLUB</span></div><div class="shared-gate-brand-copy"><span class="shared-gate-eyebrow">PLAY TOGETHER</span><h1>予定も参加も、<br>ここからひとつに。</h1><p>チームのイベントをみんなで見て、つくって、参加しよう。</p></div><ul class="shared-gate-benefits"><li><span>01</span>イベントと参加状況を共有</li><li><span>02</span>ゲストでもすぐに参加登録</li><li><span>03</span>支払い管理はメンバー専用</li></ul><span class="shared-gate-brand-foot">PLAYBOOK <i>·</i> TEAM SPACE</span></aside><section class="shared-gate-content"><div class="shared-gate-heading"><span class="shared-gate-mobile-mark">MFC</span><span class="shared-gate-eyebrow">WELCOME TO THE TEAM</span><h2>MICKEY FOOTBALL CLUB</h2><p>利用方法を選んでください</p></div>${sharedGateSetupMarkup(message, setupFailure)}<section class="shared-guest-entry"><div><span class="shared-entry-eyebrow">アカウントなしでOK</span><strong>まずはイベントを見てみる</strong><small>ゲストでも予定の作成・編集・参加登録ができます。</small></div><button class="btn btn-primary" id="sharedGuestMode" type="button"><span>ゲストとして続ける</span><span aria-hidden="true">→</span></button><p>イベントの変更はチーム全員に共有されます。</p></section><div class="shared-gate-divider"><span>メンバー機能を使う</span></div><div class="shared-auth-tabs" role="tablist" aria-label="メンバーアカウント"><button id="sharedLoginTab" type="button" role="tab" aria-selected="true" aria-controls="sharedLoginForm">ログイン</button><button id="sharedSignupTab" type="button" role="tab" aria-selected="false" aria-controls="sharedSignupForm">新規登録</button></div><form id="sharedLoginForm" class="shared-auth-form" role="tabpanel" aria-labelledby="sharedLoginTab"><label for="loginEmail">メールアドレス</label><input class="form-input" id="loginEmail" type="email" autocomplete="email" required placeholder="you@example.com"><label for="loginPassword">パスワード</label><input class="form-input" id="loginPassword" type="password" autocomplete="current-password" required placeholder="パスワードを入力"><button class="btn btn-primary shared-auth-submit" type="submit">ログイン <span aria-hidden="true">→</span></button></form><form id="sharedSignupForm" class="shared-auth-form" role="tabpanel" aria-labelledby="sharedSignupTab" hidden><label for="signupDisplayName">表示名</label><input class="form-input" id="signupDisplayName" type="text" autocomplete="name" maxlength="32" required placeholder="表示名を入力"><label for="signupEmail">メールアドレス</label><input class="form-input" id="signupEmail" type="email" autocomplete="email" required placeholder="you@example.com"><label for="signupPassword">パスワード <span>8文字以上</span></label><input class="form-input" id="signupPassword" type="password" autocomplete="new-password" minlength="8" required placeholder="8文字以上で設定"><button class="btn btn-primary shared-auth-submit" type="submit">メンバーアカウントを作成 <span aria-hidden="true">→</span></button></form><p id="sharedGateMessage" class="shared-gate-message" role="status" aria-live="polite">${setupFailure ? "" : esc(message)}</p><p class="shared-gate-privacy">メンバーアカウントでは、自分の参加・支払い状況を確認できます。</p></section></div>`;
+  gate.innerHTML = `<div class="shared-gate-card"><aside class="shared-gate-brand"><div class="shared-gate-brand-top"><span class="shared-gate-mark">MFC</span><span class="shared-gate-kicker">MICKEY FOOTBALL CLUB</span></div><div class="shared-gate-brand-copy"><span class="shared-gate-eyebrow">PLAY TOGETHER</span><h1>予定も参加も、<br>ここからひとつに。</h1><p>チームのイベントをみんなで見て、つくって、参加しよう。</p></div><ul class="shared-gate-benefits"><li><span>01</span>イベントと参加状況を共有</li><li><span>02</span>ゲストでもすぐに参加登録</li><li><span>03</span>支払い管理はメンバー専用</li></ul><span class="shared-gate-brand-foot">PLAYBOOK <i>·</i> TEAM SPACE</span></aside><section class="shared-gate-content"><div class="shared-gate-heading"><span class="shared-gate-mobile-mark">MFC</span><span class="shared-gate-eyebrow">WELCOME TO THE TEAM</span><h2>MICKEY FOOTBALL CLUB</h2><p>利用方法を選んでください</p></div>${sharedGateSetupMarkup(message, setupFailure)}<section class="shared-guest-entry"><div><span class="shared-entry-eyebrow">アカウントなしでOK</span><strong>まずはイベントを見てみる</strong><small>ゲストでも予定の作成・編集・参加登録ができます。</small></div><button class="btn btn-primary" id="sharedGuestMode" type="button"><span>ゲストとして続ける</span><span aria-hidden="true">→</span></button><p>イベントの変更はチーム全員に共有されます。</p></section><div class="shared-gate-divider"><span>メンバー機能を使う</span></div><div class="shared-auth-tabs" role="tablist" aria-label="メンバーアカウント"><button id="sharedLoginTab" type="button" role="tab" aria-selected="true" aria-controls="sharedLoginForm">ログイン</button><button id="sharedSignupTab" type="button" role="tab" aria-selected="false" aria-controls="sharedSignupForm">新規登録</button></div><form id="sharedLoginForm" class="shared-auth-form" role="tabpanel" aria-labelledby="sharedLoginTab"><label for="loginEmail">メールアドレス</label><input class="form-input" id="loginEmail" type="email" autocomplete="email" required placeholder="you@example.com"><label for="loginPassword">パスワード</label><input class="form-input" id="loginPassword" type="password" autocomplete="current-password" required placeholder="パスワードを入力"><button class="btn btn-primary shared-auth-submit" type="submit">ログイン <span aria-hidden="true">→</span></button><button class="shared-forgot-password" id="forgotPasswordButton" type="button">パスワードを忘れた方</button></form><form id="sharedRecoveryRequestForm" class="shared-auth-form" hidden><label for="resetEmail">登録メールアドレス</label><input class="form-input" id="resetEmail" type="email" autocomplete="email" required placeholder="you@example.com"><button class="btn btn-primary shared-auth-submit" type="submit">再設定メールを送信</button><button class="shared-forgot-password" id="backToLoginButton" type="button">ログインに戻る</button></form><form id="sharedRecoveryCompleteForm" class="shared-auth-form" hidden><label for="recoveryPassword">新しいパスワード <span>8文字以上</span></label><input class="form-input" id="recoveryPassword" type="password" autocomplete="new-password" minlength="8" required placeholder="新しいパスワード"><label for="recoveryPasswordConfirm">新しいパスワード（確認）</label><input class="form-input" id="recoveryPasswordConfirm" type="password" autocomplete="new-password" minlength="8" required placeholder="もう一度入力"><button class="btn btn-primary shared-auth-submit" type="submit">パスワードを変更</button></form><form id="sharedSignupForm" class="shared-auth-form" role="tabpanel" aria-labelledby="sharedSignupTab" hidden><label for="signupDisplayName">表示名</label><input class="form-input" id="signupDisplayName" type="text" autocomplete="name" maxlength="32" required placeholder="表示名を入力"><label for="signupEmail">メールアドレス</label><input class="form-input" id="signupEmail" type="email" autocomplete="email" required placeholder="you@example.com"><label for="signupPassword">パスワード <span>8文字以上</span></label><input class="form-input" id="signupPassword" type="password" autocomplete="new-password" minlength="8" required placeholder="8文字以上で設定"><button class="btn btn-primary shared-auth-submit" type="submit">メンバーアカウントを作成 <span aria-hidden="true">→</span></button></form><p id="sharedGateMessage" class="shared-gate-message" role="status" aria-live="polite">${setupFailure ? "" : esc(message)}</p><p class="shared-gate-privacy">メンバーアカウントでは、自分の参加・支払い状況を確認できます。</p></section></div>`;
   $("#sharedGuestMode").onclick = () => activateGuestWorkspace();
   $("#sharedLoginTab").onclick = () => setSharedAuthMode("login");
   $("#sharedSignupTab").onclick = () => setSharedAuthMode("signup");
+  $("#forgotPasswordButton").onclick = () => {
+    $("#sharedLoginForm").hidden = true;
+    $("#sharedSignupForm").hidden = true;
+    $(".shared-auth-tabs").hidden = true;
+    $("#sharedRecoveryRequestForm").hidden = false;
+    $("#resetEmail").value = $("#loginEmail").value.trim();
+    $("#resetEmail").focus();
+    setSharedGateMessage("");
+  };
+  $("#backToLoginButton").onclick = () => setSharedAuthMode("login");
+  $("#sharedRecoveryRequestForm").onsubmit = async (event) => {
+    event.preventDefault();
+    const button = $("#sharedRecoveryRequestForm button[type=submit]");
+    button.disabled = true;
+    button.textContent = "送信しています…";
+    setSharedGateMessage("再設定メールを送信しています…");
+    try {
+      await window.MFCShared.requestPasswordReset(
+        $("#resetEmail").value.trim(),
+        `${window.location.origin}${window.location.pathname}`,
+      );
+      setSharedGateMessage("該当するアカウントがある場合、パスワード再設定リンクをメールで送信しました。メールをご確認ください。");
+    } catch (error) {
+      setSharedGateMessage(error.message || "再設定メールを送信できませんでした。", true);
+    } finally {
+      button.disabled = false;
+      button.textContent = "再設定メールを送信";
+    }
+  };
+  $("#sharedRecoveryCompleteForm").onsubmit = async (event) => {
+    event.preventDefault();
+    const password = $("#recoveryPassword").value;
+    const confirmation = $("#recoveryPasswordConfirm").value;
+    if (password.length < 8)
+      return setSharedGateMessage("パスワードは8文字以上で入力してください。", true);
+    if (password !== confirmation)
+      return setSharedGateMessage("確認用パスワードが一致しません。", true);
+    const button = $("#sharedRecoveryCompleteForm button[type=submit]");
+    button.disabled = true;
+    setSharedGateMessage("パスワードを変更しています…");
+    try {
+      await window.MFCShared.updatePassword(password, recoveryToken);
+      window.history.replaceState({}, document.title, `${window.location.pathname}${window.location.search}`);
+      $("#sharedRecoveryCompleteForm").hidden = true;
+      $(".shared-guest-entry").hidden = false;
+      $(".shared-auth-tabs").hidden = false;
+      setSharedAuthMode("login");
+      setSharedGateMessage("パスワードを変更しました。新しいパスワードでログインしてください。");
+    } catch (error) {
+      setSharedGateMessage(error.message || "パスワードを変更できませんでした。再設定メールをもう一度送信してください。", true);
+    } finally {
+      button.disabled = false;
+    }
+  };
   $("#retrySharedConnection")?.addEventListener("click", async (event) => {
     const button = event.currentTarget;
     button.disabled = true;
@@ -2306,7 +2364,18 @@ function showSharedAuthGate(message = "", setupFailure = false) {
       button.disabled = false;
     }
   };
-  if (setupFailure) $("#retrySharedConnection")?.focus();
+  if (recoveryMode) {
+    $(".shared-guest-entry").hidden = true;
+    $(".shared-gate-divider").hidden = true;
+    $(".shared-auth-tabs").hidden = true;
+    $("#sharedLoginForm").hidden = true;
+    $("#sharedSignupForm").hidden = true;
+    $("#sharedRecoveryRequestForm").hidden = true;
+    $("#sharedRecoveryCompleteForm").hidden = false;
+    $("#sharedGate .shared-gate-heading h2").textContent = "パスワード再設定";
+    $("#sharedGate .shared-gate-heading p").textContent = "新しいパスワードを設定してください";
+    $("#recoveryPassword").focus();
+  } else if (setupFailure) $("#retrySharedConnection")?.focus();
   else if (message) setSharedGateMessage(message);
   else $("#sharedGuestMode").focus();
 }
@@ -2379,6 +2448,15 @@ async function enterSharedWorkspace() {
 async function initializeSharedMode() {
   $("#accountButton").onclick = openAccountPanel;
   if (!SHARED_MODE) return;
+  const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+  const queryParams = new URLSearchParams(window.location.search);
+  const recoveryToken = hashParams.get("access_token") || queryParams.get("access_token") || "";
+  const recoveryType = hashParams.get("type") || queryParams.get("type") || "";
+  if (recoveryType === "recovery") {
+    if (recoveryToken) showSharedAuthGate("", false, true, recoveryToken);
+    else showSharedAuthGate("再設定リンクが無効または期限切れです。ログイン画面から再設定メールをもう一度送信してください。");
+    return;
+  }
   if (!window.MFCShared.getSession()?.access_token)
     return activateGuestWorkspace(false);
   guestMode = window.MFCShared.isAnonymous();
