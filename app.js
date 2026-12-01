@@ -1590,13 +1590,23 @@ function detail(e) {
       : "自分の参加登録はありません"
     : `${e.players.filter((person) => person.paid).length}/${e.players.length}人 支払い済み`;
   const sourceHref = safeHttpsUrl(e.source);
-  const recordedGoals = Array.isArray(e.result?.goals)
-    ? e.result.goals.filter((goal) => goal && goal.scorer)
-    : [];
-  const goalSummary = recordedGoals.length
-    ? `<ul class="result-goals">${recordedGoals.map((goal) => `<li><strong>${esc(goal.scorer)}</strong>${goal.assist ? `<span>アシスト：${esc(goal.assist)}</span>` : ""}</li>`).join("")}</ul>`
-    : "";
-  return `<div class="detail-layout"><div class="detail-main"><div class="event-detail-summary-card"><section class="detail-hero"><div class="detail-hero-top"><div class="eyebrow">${esc(e.type.toUpperCase())} <span class="hero-separator">/</span> イベント詳細</div><div class="detail-statuses">${badge(status)}${e.sourceStatus && statusOf(e) !== "closed" ? externalStatusMarkup(e.sourceStatus) : ""}</div></div><h2>${esc(e.title)}</h2><div class="detail-location-row"><span>◷</span><strong>${fmtDate(e.date, { year: "numeric", month: "long", day: "numeric", weekday: "short" })}　${fmtTime(e.date)}〜</strong></div><div class="detail-location-row"><span>⌖</span><strong>${esc(e.venue)}</strong>${e.address ? `<small>${esc(e.address)}</small>` : ""}</div><div class="detail-summary-strip"><div><span>参加費</span><strong>${feeLabel(e)}</strong></div><div><span>参加人数</span><strong>${e.players.length}<i> / ${e.capacity}人</i></strong></div><div><span>開催最低人数</span><strong>${e.min}<i>人</i></strong></div><div><span>キャンセル待ち</span><strong>${e.waitlist.length}<i>人</i></strong></div></div><div class="detail-hero-actions"><span>${participationLabel}</span><div><button class="btn btn-light" data-action="edit" data-id="${esc(e.id)}">イベント情報を編集</button>${status === "done" ? "" : `<button class="btn btn-lime" data-action="join" data-id="${esc(e.id)}" ${joinDisabled}>${joinButton.label}</button>`}</div></div></section>${overviewMarkup(e)}</div><section class="panel detail-section member-panel"><div class="panel-head"><div><div class="detail-section-title"><span class="section-mark green">♧</span><div><h2 class="panel-title">参加メンバー <span class="muted">${e.players.length} / ${e.capacity}</span></h2><div class="panel-subtitle">${e.players.length}人参加</div></div></div></div><button class="btn btn-primary btn-sm" data-action="join" data-id="${esc(e.id)}" ${joinDisabled}>${joinButton.label}</button></div><div class="detail-capacity"><div class="detail-capacity-track"><span style="width:${fill}%"></span></div><span>${e.players.length < e.min ? `開催まであと${e.min - e.players.length}人` : `定員まであと${Math.max(0, e.capacity - e.players.length)}人`}</span></div><div class="roster-list">${roster}</div></section><section class="panel detail-section"><div class="panel-head"><div class="detail-section-title"><span class="section-mark amber">⌛</span><div><h2 class="panel-title">キャンセル待ち <span class="muted">${e.waitlist.length}人</span></h2><div class="panel-subtitle">参加キャンセル時、先頭の人が自動で繰り上がります</div></div></div></div><div class="roster-list">${wait}</div></section><section class="panel detail-section"><div class="panel-head"><div class="detail-section-title"><span class="section-mark blue">⚑</span><div><h2 class="panel-title">試合結果</h2><div class="panel-subtitle">スコアを記録してチームの戦績を残す</div></div></div><button class="btn btn-light btn-sm" data-action="result" data-id="${esc(e.id)}">${e.result ? "結果を編集" : "結果を記録"}　＋</button></div>${e.result ? `<div class="result-row"><strong>${esc(TEAM_NAME)}</strong><b>${e.result.home}</b><span>—</span><b>${e.result.away}</b><strong>${esc(e.result.opponent || "対戦相手")}</strong></div>${goalSummary}` : '<div class="section-empty-note">試合後にスコアを記録できます。</div>'}</section></div><aside class="detail-aside"><section class="panel detail-section"><div class="panel-head"><div class="detail-section-title"><span class="section-mark blue">🚃</span><div><h2 class="panel-title">アクセス</h2><div class="panel-subtitle">二子玉川駅からの電車ルート</div></div></div></div>${routeInfo(e)}</section><section class="panel detail-section expense-panel"><div class="panel-head"><div class="detail-section-title"><span class="section-mark green">￥</span><div><h2 class="panel-title">会計・精算</h2><div class="panel-subtitle">合計 ¥${yen(counts.total)} <span>·</span> 1人 ¥${yen(counts.each)}</div></div></div><button class="add-expense" title="経費を追加" data-action="expense" data-id="${esc(e.id)}">＋</button></div>${expenseRows ? `<div class="expense-rows">${expenseRows}</div>` : '<div class="section-empty-note compact-empty">経費が登録されると、参加者ごとの金額を計算します。</div>'}<div class="expense-panel-foot"><span>${paymentSummary}</span>${SHARED_MODE ? "" : `<button class="btn btn-soft btn-sm" data-action="toggle-all-paid" data-id="${esc(e.id)}">${e.players.every((p) => p.paid) ? "全員を未精算に" : "全員を精算済みに"}</button>`}</div></section>${e.description ? `<details class="panel detail-section note-panel"><summary class="event-note-summary"><span class="section-mark amber">☰</span><strong>イベントメモ</strong><span class="event-note-toggle"><span class="note-closed">タップして表示</span><span class="note-open">閉じる</span></span></summary><p class="small-note event-note-content">${esc(e.description)}</p></details>` : ""}${sourceHref ? `<a class="source-event-link" href="${esc(sourceHref)}" target="_blank" rel="noopener noreferrer"><span><small>公式情報</small><strong>大会ページを確認</strong></span><b>↗</b></a>` : ""}<div class="detail-local-note"><span>●</span>${SHARED_MODE ? "イベント情報は全員に共有されています。" : "このイベントの情報はこのブラウザに保存されています。"}</div></aside></div>`;
+  const resultMatches = Array.isArray(e.results) && e.results.length
+    ? e.results
+    : e.result
+      ? [e.result]
+      : [];
+  const resultSummary = resultMatches.length
+    ? `<div class="result-match-list">${resultMatches.map((match, index) => {
+        const goals = Array.isArray(match.goals)
+          ? match.goals.filter((goal) => goal && goal.scorer)
+          : [];
+        const goalList = goals.length
+          ? `<ul class="result-goals">${goals.map((goal) => `<li><strong>${esc(goal.scorer)}</strong>${goal.assist ? `<span>アシスト：${esc(goal.assist)}</span>` : ""}</li>`).join("")}</ul>`
+          : "";
+        return `<article class="result-match-card"><div class="result-match-heading"><strong>第${index + 1}試合</strong><span>${esc(match.opponent || "対戦相手")}</span></div><div class="result-row"><strong>${esc(TEAM_NAME)}</strong><b>${Number(match.home) || 0}</b><span>—</span><b>${Number(match.away) || 0}</b><strong>${esc(match.opponent || "対戦相手")}</strong></div>${goalList}</article>`;
+      }).join("")}</div>`
+    : '<div class="section-empty-note">試合後にスコアを記録できます。</div>';
+  return `<div class="detail-layout"><div class="detail-main"><div class="event-detail-summary-card"><section class="detail-hero"><div class="detail-hero-top"><div class="eyebrow">${esc(e.type.toUpperCase())} <span class="hero-separator">/</span> イベント詳細</div><div class="detail-statuses">${badge(status)}${e.sourceStatus && statusOf(e) !== "closed" ? externalStatusMarkup(e.sourceStatus) : ""}</div></div><h2>${esc(e.title)}</h2><div class="detail-location-row"><span>◷</span><strong>${fmtDate(e.date, { year: "numeric", month: "long", day: "numeric", weekday: "short" })}　${fmtTime(e.date)}〜</strong></div><div class="detail-location-row"><span>⌖</span><strong>${esc(e.venue)}</strong>${e.address ? `<small>${esc(e.address)}</small>` : ""}</div><div class="detail-summary-strip"><div><span>参加費</span><strong>${feeLabel(e)}</strong></div><div><span>参加人数</span><strong>${e.players.length}<i> / ${e.capacity}人</i></strong></div><div><span>開催最低人数</span><strong>${e.min}<i>人</i></strong></div><div><span>キャンセル待ち</span><strong>${e.waitlist.length}<i>人</i></strong></div></div><div class="detail-hero-actions"><span>${participationLabel}</span><div><button class="btn btn-light" data-action="edit" data-id="${esc(e.id)}">イベント情報を編集</button>${status === "done" ? "" : `<button class="btn btn-lime" data-action="join" data-id="${esc(e.id)}" ${joinDisabled}>${joinButton.label}</button>`}</div></div></section>${overviewMarkup(e)}</div><section class="panel detail-section member-panel"><div class="panel-head"><div><div class="detail-section-title"><span class="section-mark green">♧</span><div><h2 class="panel-title">参加メンバー <span class="muted">${e.players.length} / ${e.capacity}</span></h2><div class="panel-subtitle">${e.players.length}人参加</div></div></div></div><button class="btn btn-primary btn-sm" data-action="join" data-id="${esc(e.id)}" ${joinDisabled}>${joinButton.label}</button></div><div class="detail-capacity"><div class="detail-capacity-track"><span style="width:${fill}%"></span></div><span>${e.players.length < e.min ? `開催まであと${e.min - e.players.length}人` : `定員まであと${Math.max(0, e.capacity - e.players.length)}人`}</span></div><div class="roster-list">${roster}</div></section><section class="panel detail-section"><div class="panel-head"><div class="detail-section-title"><span class="section-mark amber">⌛</span><div><h2 class="panel-title">キャンセル待ち <span class="muted">${e.waitlist.length}人</span></h2><div class="panel-subtitle">参加キャンセル時、先頭の人が自動で繰り上がります</div></div></div></div><div class="roster-list">${wait}</div></section><section class="panel detail-section"><div class="panel-head"><div class="detail-section-title"><span class="section-mark blue">⚑</span><div><h2 class="panel-title">試合結果</h2><div class="panel-subtitle">スコアを記録してチームの戦績を残す</div></div></div><button class="btn btn-light btn-sm" data-action="result" data-id="${esc(e.id)}">${resultMatches.length ? "結果を編集" : "結果を記録"}　＋</button></div>${resultSummary}</section></div><aside class="detail-aside"><section class="panel detail-section"><div class="panel-head"><div class="detail-section-title"><span class="section-mark blue">🚃</span><div><h2 class="panel-title">アクセス</h2><div class="panel-subtitle">二子玉川駅からの電車ルート</div></div></div></div>${routeInfo(e)}</section><section class="panel detail-section expense-panel"><div class="panel-head"><div class="detail-section-title"><span class="section-mark green">￥</span><div><h2 class="panel-title">会計・精算</h2><div class="panel-subtitle">合計 ¥${yen(counts.total)} <span>·</span> 1人 ¥${yen(counts.each)}</div></div></div><button class="add-expense" title="経費を追加" data-action="expense" data-id="${esc(e.id)}">＋</button></div>${expenseRows ? `<div class="expense-rows">${expenseRows}</div>` : '<div class="section-empty-note compact-empty">経費が登録されると、参加者ごとの金額を計算します。</div>'}<div class="expense-panel-foot"><span>${paymentSummary}</span>${SHARED_MODE ? "" : `<button class="btn btn-soft btn-sm" data-action="toggle-all-paid" data-id="${esc(e.id)}">${e.players.every((p) => p.paid) ? "全員を未精算に" : "全員を精算済みに"}</button>`}</div></section>${e.description ? `<details class="panel detail-section note-panel"><summary class="event-note-summary"><span class="section-mark amber">☰</span><strong>イベントメモ</strong><span class="event-note-toggle"><span class="note-closed">タップして表示</span><span class="note-open">閉じる</span></span></summary><p class="small-note event-note-content">${esc(e.description)}</p></details>` : ""}${sourceHref ? `<a class="source-event-link" href="${esc(sourceHref)}" target="_blank" rel="noopener noreferrer"><span><small>公式情報</small><strong>大会ページを確認</strong></span><b>↗</b></a>` : ""}<div class="detail-local-note"><span>●</span>${SHARED_MODE ? "イベント情報は全員に共有されています。" : "このイベントの情報はこのブラウザに保存されています。"}</div></aside></div>`;
 }
 function openDetail(id) {
   const e = eventById(id);
@@ -1673,14 +1683,26 @@ function editEvent(e) {
 }
 
 function resultModal(e) {
-  let goals = Array.isArray(e.result?.goals)
-    ? e.result.goals
-        .filter((goal) => goal && typeof goal === "object")
-        .map((goal) => ({
-          scorer: String(goal.scorer || ""),
-          assist: String(goal.assist || ""),
-        }))
-    : [];
+  const existingResults = Array.isArray(e.results) && e.results.length
+    ? e.results
+    : e.result
+      ? [e.result]
+      : [];
+  let matches = (existingResults.length ? existingResults : [{ home: 0, away: 0 }]).map(
+    (result) => ({
+      opponent: String(result.opponent || ""),
+      home: Number.isFinite(Number(result.home)) ? Number(result.home) : 0,
+      away: Number.isFinite(Number(result.away)) ? Number(result.away) : 0,
+      goals: Array.isArray(result.goals)
+        ? result.goals
+            .filter((goal) => goal && typeof goal === "object")
+            .map((goal) => ({
+              scorer: String(goal.scorer || ""),
+              assist: String(goal.assist || ""),
+            }))
+        : [],
+    }),
+  );
   const participantNames = [
     ...new Set(
       e.players
@@ -1688,10 +1710,11 @@ function resultModal(e) {
         .filter(Boolean),
     ),
   ];
-  const nameField = (role, value, index) => {
+  const nameField = (role, value, matchIndex, goalIndex) => {
     const isAssist = role === "assist";
+    const attributes = `data-goal-${role}="${goalIndex}" data-match-index="${matchIndex}"`;
     if (!participantNames.length)
-      return `<input class="form-input" data-goal-${role}="${index}" maxlength="50" value="${esc(value)}" placeholder="${isAssist ? "なし（任意）" : "選手名を入力"}" ${isAssist ? "" : "required"}>`;
+      return `<input class="form-input" ${attributes} maxlength="50" value="${esc(value)}" placeholder="${isAssist ? "なし（任意）" : "選手名を入力"}" ${isAssist ? "" : "required"}>`;
     const options = participantNames
       .map(
         (name) =>
@@ -1701,72 +1724,99 @@ function resultModal(e) {
     const legacyOption = value && !participantNames.includes(value)
       ? `<option value="${esc(value)}" selected>${esc(value)}（登録外）</option>`
       : "";
-    return `<select class="form-select" data-goal-${role}="${index}" ${isAssist ? "" : "required"}>${isAssist ? '<option value="">なし</option>' : '<option value="">選手を選択</option>'}${options}${legacyOption}</select>`;
+    return `<select class="form-select" ${attributes} ${isAssist ? "" : "required"}>${isAssist ? '<option value="">なし</option>' : '<option value="">選手を選択</option>'}${options}${legacyOption}</select>`;
   };
-  const goalRowsMarkup = () =>
-    goals.length
-      ? goals
-          .map(
-            (goal, index) =>
-              `<div class="goal-entry-row" data-goal-row="${index}"><label><span>得点者</span>${nameField("scorer", goal.scorer, index)}</label><label><span>アシスト</span>${nameField("assist", goal.assist, index)}</label><button class="row-action" type="button" data-goal-remove="${index}" aria-label="${index + 1}点目を削除">×</button></div>`,
-          )
-          .join("")
-      : `<p class="section-empty-note">${participantNames.length ? "得点者とアシスト者を参加メンバーから選んでください。" : "参加メンバーが未登録のため、得点者・アシスト者を直接入力できます。"} アシストは任意です。</p>`;
+  const renderMatches = () =>
+    matches
+      .map(
+        (match, matchIndex) =>
+          `<article class="result-match-card" data-match-card="${matchIndex}"><div class="result-match-heading"><strong>第${matchIndex + 1}試合</strong>${matches.length > 1 ? `<button class="btn btn-light btn-sm" type="button" data-remove-match="${matchIndex}">試合を削除</button>` : ""}</div><div class="form-grid"><div class="form-field full"><label>対戦相手 / チーム名</label><input class="form-input" ${matchIndex === 0 ? 'id="opponent"' : `data-match-opponent="${matchIndex}"`} value="${esc(match.opponent)}" placeholder="例：ブルーチーム"></div><div class="form-field"><label>${esc(TEAM_NAME)}</label><input class="form-input" ${matchIndex === 0 ? 'id="homeScore"' : `data-match-home="${matchIndex}"`} type="number" min="0" max="99" value="${match.home}"></div><div class="form-field"><label>対戦チーム</label><input class="form-input" ${matchIndex === 0 ? 'id="awayScore"' : `data-match-away="${matchIndex}"`} type="number" min="0" max="99" value="${match.away}"></div><div class="form-field full goal-scorers-field"><div class="goal-scorers-heading"><strong>得点記録</strong><button class="btn btn-light btn-sm" type="button" data-add-goal="${matchIndex}">＋ 得点を追加</button></div><p class="small-note">${participantNames.length ? "参加メンバーから選択してください。" : "参加メンバーが未登録のため、選手名を直接入力してください。"} アシストは任意です。</p><div class="goal-entries">${match.goals.length ? match.goals.map((goal, goalIndex) => `<div class="goal-entry-row" data-goal-row="${goalIndex}"><label><span>得点者</span>${nameField("scorer", goal.scorer, matchIndex, goalIndex)}</label><label><span>アシスト</span>${nameField("assist", goal.assist, matchIndex, goalIndex)}</label><button class="row-action" type="button" data-remove-goal="${goalIndex}" aria-label="第${matchIndex + 1}試合 ${goalIndex + 1}点目を削除">×</button></div>`).join("") : `<p class="section-empty-note">${participantNames.length ? "得点者とアシスト者を参加メンバーから選んでください。" : "参加メンバーが未登録のため、得点者・アシスト者を直接入力できます。"} アシストは任意です。</p>`}</div></div></div></article>`,
+      )
+      .join("");
   openModal(
     "試合結果を記録",
-    "スコアと得点者・アシストを記録できます。",
-    `<div class="form-grid"><div class="form-field full"><label>対戦相手 / チーム名</label><input class="form-input" id="opponent" value="${esc(e.result?.opponent || "")}" placeholder="例：ブルーチーム"></div><div class="form-field"><label>${esc(TEAM_NAME)}</label><input class="form-input" id="homeScore" type="number" min="0" max="99" value="${e.result?.home ?? 0}"></div><div class="form-field"><label>対戦チーム</label><input class="form-input" id="awayScore" type="number" min="0" max="99" value="${e.result?.away ?? 0}"></div><div class="form-field full goal-scorers-field"><div class="goal-scorers-heading"><strong>得点記録</strong><button class="btn btn-light btn-sm" type="button" id="addGoalEntry">＋ 得点を追加</button></div><p class="small-note">${participantNames.length ? "参加メンバーから選択してください。" : "参加メンバーが未登録のため、選手名を直接入力してください。"} アシストは任意です。</p><div id="goalEntries">${goalRowsMarkup()}</div></div></div>`,
+    "大会の複数試合を、それぞれのスコアと得点者・アシスト付きで記録できます。",
+    `<div class="result-matches-form"><div id="matchResults">${renderMatches()}</div><button class="btn btn-soft" type="button" id="addMatchResult">＋ 試合を追加</button></div>`,
     `<button class="btn btn-light" data-close>キャンセル</button><button class="btn btn-primary" id="saveResult">結果を保存</button>`,
   );
-  const readGoalInputs = () => {
-    goals = goals.map((goal, index) => ({
-      scorer: String($(`[data-goal-scorer="${index}"]`)?.value || "").trim(),
-      assist: String($(`[data-goal-assist="${index}"]`)?.value || "").trim(),
-    }));
-  };
-  const bindGoalInputEvents = () => {
-    $$("#goalEntries input, #goalEntries select").forEach((input) => {
-      input.addEventListener("input", readGoalInputs);
-      input.addEventListener("change", readGoalInputs);
-    });
-    $$("[data-goal-remove]").forEach((button) => {
-      button.onclick = () => {
-        readGoalInputs();
-        goals.splice(Number(button.dataset.goalRemove), 1);
-        $("#goalEntries").innerHTML = goalRowsMarkup();
-        bindGoalInputEvents();
+  const readFormValues = () => {
+    matches = matches.map((match, matchIndex) => {
+      const card = $(`[data-match-card="${matchIndex}"]`);
+      return {
+        opponent: String(
+          card.querySelector(matchIndex === 0 ? "#opponent" : `[data-match-opponent="${matchIndex}"]`)?.value || "",
+        ).trim(),
+        home: Number(card.querySelector(matchIndex === 0 ? "#homeScore" : `[data-match-home="${matchIndex}"]`)?.value),
+        away: Number(card.querySelector(matchIndex === 0 ? "#awayScore" : `[data-match-away="${matchIndex}"]`)?.value),
+        goals: match.goals.map((goal, goalIndex) => ({
+          scorer: String(card.querySelector(`[data-goal-scorer="${goalIndex}"]`)?.value || "").trim(),
+          assist: String(card.querySelector(`[data-goal-assist="${goalIndex}"]`)?.value || "").trim(),
+        })),
       };
     });
   };
-  bindGoalInputEvents();
-  $("#addGoalEntry").onclick = () => {
-    readGoalInputs();
-    goals.push({ scorer: "", assist: "" });
-    $("#goalEntries").innerHTML = goalRowsMarkup();
-    bindGoalInputEvents();
-    $(`[data-goal-scorer="${goals.length - 1}"]`)?.focus();
+  const bindMatchEvents = () => {
+    $$("#matchResults input, #matchResults select").forEach((input) => {
+      input.addEventListener("input", readFormValues);
+      input.addEventListener("change", readFormValues);
+    });
+    $$("[data-add-goal]").forEach((button) => {
+      button.onclick = () => {
+        readFormValues();
+        matches[Number(button.dataset.addGoal)].goals.push({ scorer: "", assist: "" });
+        $("#matchResults").innerHTML = renderMatches();
+        bindMatchEvents();
+        $(`[data-match-card="${button.dataset.addGoal}"] [data-goal-scorer="${matches[Number(button.dataset.addGoal)].goals.length - 1}"]`)?.focus();
+      };
+    });
+    $$("[data-remove-goal]").forEach((button) => {
+      button.onclick = () => {
+        readFormValues();
+        matches[Number(button.closest("[data-match-card]").dataset.matchCard)].goals.splice(Number(button.dataset.removeGoal), 1);
+        $("#matchResults").innerHTML = renderMatches();
+        bindMatchEvents();
+      };
+    });
+    $$("[data-remove-match]").forEach((button) => {
+      button.onclick = () => {
+        readFormValues();
+        matches.splice(Number(button.dataset.removeMatch), 1);
+        $("#matchResults").innerHTML = renderMatches();
+        bindMatchEvents();
+      };
+    });
+  };
+  bindMatchEvents();
+  $("#addMatchResult").onclick = () => {
+    if (matches.length >= 10) return notify("1イベントに記録できる試合は10試合までです");
+    readFormValues();
+    matches.push({ opponent: "", home: 0, away: 0, goals: [] });
+    $("#matchResults").innerHTML = renderMatches();
+    bindMatchEvents();
+    $(`[data-match-card="${matches.length - 1}"] #opponent, [data-match-opponent="${matches.length - 1}"]`)?.focus();
   };
   $("#saveResult").onclick = () => {
-    readGoalInputs();
-    const home = Number($("#homeScore").value);
-    const away = Number($("#awayScore").value);
-    if (!Number.isInteger(home) || home < 0 || home > 99 || !Number.isInteger(away) || away < 0 || away > 99)
-      return notify("スコアは0〜99の整数で入力してください");
-    if (goals.some((goal) => !goal.scorer))
-      return notify("得点者を入力するか、空欄の得点記録を削除してください");
-    if (goals.some((goal) => goal.assist && goal.assist === goal.scorer))
-      return notify("得点者とアシスト者を別の選手にしてください");
-    if (goals.length > home)
-      return notify("得点記録の数がチームの得点を超えています");
-    const previous = e.result;
-    e.result = {
-      home,
-      away,
-      opponent: $("#opponent").value.trim() || "対戦相手",
-      goals,
-    };
+    readFormValues();
+    if (!matches.length) return notify("試合結果を1試合以上入力してください");
+    for (let index = 0; index < matches.length; index += 1) {
+      const match = matches[index];
+      if (!Number.isInteger(match.home) || match.home < 0 || match.home > 99 || !Number.isInteger(match.away) || match.away < 0 || match.away > 99)
+        return notify(`第${index + 1}試合のスコアは0〜99の整数で入力してください`);
+      if (match.goals.some((goal) => !goal.scorer))
+        return notify(`第${index + 1}試合の得点者を選択・入力するか、空欄の得点記録を削除してください`);
+      if (match.goals.some((goal) => goal.assist && goal.assist === goal.scorer))
+        return notify(`第${index + 1}試合の得点者とアシスト者を別の選手にしてください`);
+      if (match.goals.length > match.home)
+        return notify(`第${index + 1}試合の得点記録がチームの得点を超えています`);
+      match.opponent = match.opponent || "対戦相手";
+    }
+    const previousResults = e.results;
+    const previousResult = e.result;
+    e.results = matches.map((match) => ({ ...match, goals: match.goals.map((goal) => ({ ...goal })) }));
+    e.result = e.results[0];
     if (!persist()) {
-      e.result = previous;
+      e.results = previousResults;
+      e.result = previousResult;
       return;
     }
     closeModal();
