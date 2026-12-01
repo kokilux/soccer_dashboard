@@ -609,8 +609,17 @@ test("calendar tournament dates show the event name and venue", () => {
   });
   const document = dom.window.document;
   document.querySelector("[data-view='calendar']").click();
-  document.querySelector("[data-calendar-shift='1']").click();
-  const day = document.querySelector("[data-calendar-day='2026-12-13']");
+  let day = document.querySelector("[data-calendar-day='2026-12-13']");
+  for (let month = 0; !day && month < 12; month += 1) {
+    document.querySelector("[data-calendar-shift='1']").click();
+    day = document.querySelector("[data-calendar-day='2026-12-13']");
+  }
+  if (!day) {
+    for (let month = 0; !day && month < 12; month += 1) {
+      document.querySelector("[data-calendar-shift='-1']").click();
+      day = document.querySelector("[data-calendar-day='2026-12-13']");
+    }
+  }
   assert.ok(day.classList.contains("has-events"));
   assert.match(day.textContent, /\d+件/);
   assert.match(day.getAttribute("aria-label"), /予定\d+件/);
@@ -1380,5 +1389,81 @@ test("archives expired tournaments instead of showing them in the dashboard", ()
     dom.window.localStorage.getItem("playbook_mvp_v1"),
   );
   assert.ok(saved.events.some((event) => event.id === "past-tournament"));
+  dom.window.close();
+});
+
+test("match result records goal scorers and optional assists and keeps them on edit", () => {
+  const dom = boot({
+    currentUser: "メンバー",
+    events: [
+      {
+        id: "scorer-match",
+        title: "得点者記録テスト",
+        type: "大会",
+        date: "2025-12-01T09:00:00+09:00",
+        venue: "スタジアム",
+        capacity: 12,
+        min: 1,
+        fee: 0,
+        feeUnit: "人",
+        players: [
+          { name: "田中", paid: false },
+          { name: "佐藤", paid: false },
+        ],
+        waitlist: [],
+        expenses: [],
+      },
+    ],
+  });
+  const document = dom.window.document;
+  document.querySelector('[data-view="history"]').click();
+  document.querySelector('[data-open="scorer-match"]').click();
+  document.querySelector('[data-action="result"][data-id="scorer-match"]').click();
+  document.querySelector("#homeScore").value = "2";
+  document.querySelector("#awayScore").value = "1";
+  document.querySelector("#opponent").value = "ブルーチーム";
+  document.querySelector("#addGoalEntry").click();
+  document.querySelector('[data-goal-scorer="0"]').value = "田中";
+  document.querySelector('[data-goal-assist="0"]').value = "佐藤";
+  document.querySelector("#addGoalEntry").click();
+  document.querySelector('[data-goal-scorer="1"]').value = "佐藤";
+  document.querySelector("#saveResult").click();
+  const saved = JSON.parse(dom.window.localStorage.getItem("playbook_mvp_v1"));
+  const match = saved.events.find((event) => event.id === "scorer-match");
+  assert.deepEqual(match.result.goals, [
+    { scorer: "田中", assist: "佐藤" },
+    { scorer: "佐藤", assist: "" },
+  ]);
+  const resultSection = document.querySelector("#modalRoot");
+  assert.match(resultSection.textContent, /得点者/);
+  assert.match(resultSection.textContent, /アシスト：佐藤/);
+  resultSection.querySelector('[data-action="result"]').click();
+  assert.equal(document.querySelectorAll("#goalEntries .goal-entry-row").length, 2);
+  assert.equal(document.querySelector('[data-goal-assist="0"]').value, "佐藤");
+  dom.window.close();
+});
+
+test("does not save a scorer entry without a scorer or with more recorded goals than the score", () => {
+  const dom = boot();
+  const document = dom.window.document;
+  document.querySelector(".home-welcome [data-action='create']").click();
+  document.querySelector("#eventForm [name='title']").value = "得点入力確認";
+  document.querySelector("#eventForm [name='venue']").value = "会場";
+  document.querySelector("#saveEvent").click();
+  const eventCard = [...document.querySelectorAll(".event-card")].find((card) =>
+    card.textContent.includes("得点入力確認"),
+  );
+  eventCard.click();
+  document.querySelector('[data-action="result"]').click();
+  document.querySelector("#homeScore").value = "0";
+  document.querySelector("#addGoalEntry").click();
+  document.querySelector("#saveResult").click();
+  assert.ok(document.querySelector("#modalRoot .modal"));
+  assert.equal(
+    JSON.parse(dom.window.localStorage.getItem("playbook_mvp_v1")).events.find(
+      (event) => event.title === "得点入力確認",
+    ).result,
+    null,
+  );
   dom.window.close();
 });
