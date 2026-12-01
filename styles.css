@@ -2844,3 +2844,22 @@ body {
 .event-detail-summary-card { overflow: hidden; border: 1px solid #e5e5e5; border-radius: 16px; background: #fff; box-shadow: 0 8px 26px rgba(24, 32, 27, .06); }
 .event-detail-summary-card .detail-hero { margin: 0; border: 0; border-radius: 0; box-shadow: none; }
 .event-detail-summary-card .tournament-overview { margin: 0; border: 0; border-top: 1px solid #ece9e5; border-radius: 0; box-shadow: none; }
+
+/* Goal-by-goal match record */
+.goal-scorers-field { padding-top: 8px; border-top: 1px solid #eceeec; }
+.goal-scorers-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.goal-scorers-heading > strong { color: #26352e; font-size: 13px; }
+.goal-scorers-field > .small-note { margin: 5px 0 10px; }
+.goal-entry-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 30px; align-items: end; gap: 10px; margin: 9px 0; }
+.goal-entry-row label { display: grid; gap: 5px; color: #626a66; font-size: 11px; font-weight: 600; }
+.goal-entry-row .row-action { margin-bottom: 5px; }
+.result-goals { display: grid; gap: 6px; margin: 12px 0 0; padding: 0; list-style: none; }
+.result-goals li { display: flex; align-items: baseline; gap: 12px; padding: 8px 11px; border-radius: 8px; background: #f6f8f6; color: #27352e; font-size: 12px; }
+.result-goals li::before { content: "⚽"; }
+.result-goals li span { color: #777f7a; }
+@media (max-width: 480px) {
+  .goal-entry-row { grid-template-columns: minmax(0, 1fr) 28px; }
+  .goal-entry-row label { grid-column: 1; }
+  .goal-entry-row label + label { grid-row: 2; }
+  .goal-entry-row .row-action { grid-column: 2; grid-row: 1 / span 2; }
+}
