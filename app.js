@@ -1681,19 +1681,41 @@ function resultModal(e) {
           assist: String(goal.assist || ""),
         }))
     : [];
+  const participantNames = [
+    ...new Set(
+      e.players
+        .map((person) => String(person?.name || "").trim())
+        .filter(Boolean),
+    ),
+  ];
+  const nameField = (role, value, index) => {
+    const isAssist = role === "assist";
+    if (!participantNames.length)
+      return `<input class="form-input" data-goal-${role}="${index}" maxlength="50" value="${esc(value)}" placeholder="${isAssist ? "なし（任意）" : "選手名を入力"}" ${isAssist ? "" : "required"}>`;
+    const options = participantNames
+      .map(
+        (name) =>
+          `<option value="${esc(name)}" ${value === name ? "selected" : ""}>${esc(name)}</option>`,
+      )
+      .join("");
+    const legacyOption = value && !participantNames.includes(value)
+      ? `<option value="${esc(value)}" selected>${esc(value)}（登録外）</option>`
+      : "";
+    return `<select class="form-select" data-goal-${role}="${index}" ${isAssist ? "" : "required"}>${isAssist ? '<option value="">なし</option>' : '<option value="">選手を選択</option>'}${options}${legacyOption}</select>`;
+  };
   const goalRowsMarkup = () =>
     goals.length
       ? goals
           .map(
             (goal, index) =>
-              `<div class="goal-entry-row" data-goal-row="${index}"><label><span>得点者</span><input class="form-input" data-goal-scorer="${index}" list="goalScorerOptions" maxlength="50" value="${esc(goal.scorer)}" placeholder="選手名"></label><label><span>アシスト</span><input class="form-input" data-goal-assist="${index}" list="goalAssistOptions" maxlength="50" value="${esc(goal.assist)}" placeholder="なし"></label><button class="row-action" type="button" data-goal-remove="${index}" aria-label="${index + 1}点目を削除">×</button></div>`,
+              `<div class="goal-entry-row" data-goal-row="${index}"><label><span>得点者</span>${nameField("scorer", goal.scorer, index)}</label><label><span>アシスト</span>${nameField("assist", goal.assist, index)}</label><button class="row-action" type="button" data-goal-remove="${index}" aria-label="${index + 1}点目を削除">×</button></div>`,
           )
           .join("")
-      : '<p class="section-empty-note">得点者が分かる場合は追加してください。アシストは任意です。</p>';
+      : `<p class="section-empty-note">${participantNames.length ? "得点者とアシスト者を参加メンバーから選んでください。" : "参加メンバーが未登録のため、得点者・アシスト者を直接入力できます。"} アシストは任意です。</p>`;
   openModal(
     "試合結果を記録",
     "スコアと得点者・アシストを記録できます。",
-    `<div class="form-grid"><div class="form-field full"><label>対戦相手 / チーム名</label><input class="form-input" id="opponent" value="${esc(e.result?.opponent || "")}" placeholder="例：ブルーチーム"></div><div class="form-field"><label>${esc(TEAM_NAME)}</label><input class="form-input" id="homeScore" type="number" min="0" max="99" value="${e.result?.home ?? 0}"></div><div class="form-field"><label>対戦チーム</label><input class="form-input" id="awayScore" type="number" min="0" max="99" value="${e.result?.away ?? 0}"></div><div class="form-field full goal-scorers-field"><div class="goal-scorers-heading"><strong>得点記録</strong><button class="btn btn-light btn-sm" type="button" id="addGoalEntry">＋ 得点を追加</button></div><p class="small-note">スコアとは別に記録できます。アシストは任意です。</p><datalist id="goalScorerOptions">${e.players.map((person) => `<option value="${esc(person.name)}">`).join("")}</datalist><datalist id="goalAssistOptions">${e.players.map((person) => `<option value="${esc(person.name)}">`).join("")}</datalist><div id="goalEntries">${goalRowsMarkup()}</div></div></div>`,
+    `<div class="form-grid"><div class="form-field full"><label>対戦相手 / チーム名</label><input class="form-input" id="opponent" value="${esc(e.result?.opponent || "")}" placeholder="例：ブルーチーム"></div><div class="form-field"><label>${esc(TEAM_NAME)}</label><input class="form-input" id="homeScore" type="number" min="0" max="99" value="${e.result?.home ?? 0}"></div><div class="form-field"><label>対戦チーム</label><input class="form-input" id="awayScore" type="number" min="0" max="99" value="${e.result?.away ?? 0}"></div><div class="form-field full goal-scorers-field"><div class="goal-scorers-heading"><strong>得点記録</strong><button class="btn btn-light btn-sm" type="button" id="addGoalEntry">＋ 得点を追加</button></div><p class="small-note">${participantNames.length ? "参加メンバーから選択してください。" : "参加メンバーが未登録のため、選手名を直接入力してください。"} アシストは任意です。</p><div id="goalEntries">${goalRowsMarkup()}</div></div></div>`,
     `<button class="btn btn-light" data-close>キャンセル</button><button class="btn btn-primary" id="saveResult">結果を保存</button>`,
   );
   const readGoalInputs = () => {
@@ -1703,9 +1725,10 @@ function resultModal(e) {
     }));
   };
   const bindGoalInputEvents = () => {
-    $$("#goalEntries input").forEach((input) =>
-      input.addEventListener("input", readGoalInputs),
-    );
+    $$("#goalEntries input, #goalEntries select").forEach((input) => {
+      input.addEventListener("input", readGoalInputs);
+      input.addEventListener("change", readGoalInputs);
+    });
     $$("[data-goal-remove]").forEach((button) => {
       button.onclick = () => {
         readGoalInputs();

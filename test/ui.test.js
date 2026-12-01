@@ -1423,6 +1423,14 @@ test("match result records goal scorers and optional assists and keeps them on e
   document.querySelector("#awayScore").value = "1";
   document.querySelector("#opponent").value = "ブルーチーム";
   document.querySelector("#addGoalEntry").click();
+  assert.equal(document.querySelector('[data-goal-scorer="0"]')?.tagName, "SELECT");
+  assert.deepEqual(
+    [...document.querySelector('[data-goal-scorer="0"]').options]
+      .map((option) => option.value)
+      .filter(Boolean),
+    ["田中", "佐藤"],
+  );
+  assert.equal(document.querySelector('[data-goal-assist="0"]')?.tagName, "SELECT");
   document.querySelector('[data-goal-scorer="0"]').value = "田中";
   document.querySelector('[data-goal-assist="0"]').value = "佐藤";
   document.querySelector("#addGoalEntry").click();
@@ -1465,5 +1473,44 @@ test("does not save a scorer entry without a scorer or with more recorded goals 
     ).result,
     null,
   );
+  dom.window.close();
+});
+
+test("allows manual scorer and assist names when a past tournament has no participants", () => {
+  const dom = boot({
+    currentUser: "メンバー",
+    events: [
+      {
+        id: "past-empty-roster",
+        title: "参加者未登録の過去大会",
+        type: "大会",
+        date: "2025-04-01T09:00:00+09:00",
+        venue: "会場",
+        capacity: 12,
+        min: 1,
+        fee: 0,
+        feeUnit: "人",
+        players: [],
+        waitlist: [],
+        expenses: [],
+      },
+    ],
+  });
+  const document = dom.window.document;
+  document.querySelector('[data-view="history"]').click();
+  document.querySelector('[data-open="past-empty-roster"]').click();
+  document.querySelector('[data-action="result"]').click();
+  document.querySelector("#homeScore").value = "1";
+  document.querySelector("#addGoalEntry").click();
+  assert.equal(document.querySelector('[data-goal-scorer="0"]')?.tagName, "INPUT");
+  assert.equal(document.querySelector('[data-goal-assist="0"]')?.tagName, "INPUT");
+  document.querySelector('[data-goal-scorer="0"]').value = "過去大会の得点者";
+  document.querySelector('[data-goal-assist="0"]').value = "過去大会のアシスト";
+  document.querySelector("#saveResult").click();
+  const saved = JSON.parse(dom.window.localStorage.getItem("playbook_mvp_v1"));
+  const pastEvent = saved.events.find((event) => event.id === "past-empty-roster");
+  assert.deepEqual(pastEvent.result.goals, [
+    { scorer: "過去大会の得点者", assist: "過去大会のアシスト" },
+  ]);
   dom.window.close();
 });
