@@ -69,8 +69,8 @@ test("uses consistent, accessible app navigation and Rakuten-red mobile tab bar"
   const dom = boot();
   const document = dom.window.document;
   const navigation = document.querySelectorAll(".nav-list .nav-item");
-  assert.equal(navigation.length, 6);
-  assert.equal(document.querySelectorAll(".nav-icon svg").length, 6);
+  assert.equal(navigation.length, 7);
+  assert.equal(document.querySelectorAll(".nav-icon svg").length, 7);
   assert.ok(
     [...navigation].every((item) =>
       item.querySelector(".nav-icon[aria-hidden='true']"),
@@ -79,7 +79,7 @@ test("uses consistent, accessible app navigation and Rakuten-red mobile tab bar"
   assert.ok(styles.includes("--rakuten-red: #bf0000;"));
   assert.ok(styles.includes("inset: auto 0 0;"));
   assert.ok(
-    styles.includes("grid-template-columns: repeat(6, minmax(0, 1fr));"),
+    styles.includes("grid-template-columns: repeat(7, minmax(0, 1fr));"),
   );
   dom.window.close();
 });
@@ -1571,5 +1571,70 @@ test("allows editing participant records after a tournament has ended", () => {
   saved = JSON.parse(dom.window.localStorage.getItem("playbook_mvp_v1"));
   event = saved.events.find((item) => item.id === "past-roster-edit");
   assert.deepEqual(event.players.map((person) => person.name), ["既存参加者"]);
+  dom.window.close();
+});
+
+test("team records aggregate goal and attendance rankings, tournament recaps, and MVP votes", () => {
+  const dom = boot({
+    currentUser: "メンバー",
+    events: [
+      {
+        id: "recap-cup-one",
+        title: "春のカップ",
+        type: "大会",
+        date: "2025-05-10T09:00:00+09:00",
+        venue: "第一会場",
+        capacity: 10,
+        min: 1,
+        fee: 0,
+        feeUnit: "人",
+        players: [{ name: "Alice", paid: false }, { name: "Bob", paid: false }],
+        waitlist: [],
+        expenses: [],
+        results: [
+          { opponent: "赤チーム", home: 2, away: 1, goals: [
+            { scorer: "Alice", assist: "Bob" },
+            { scorer: "Alice", assist: "" },
+          ] },
+          { opponent: "青チーム", home: 1, away: 0, goals: [
+            { scorer: "Bob", assist: "Alice" },
+          ] },
+        ],
+      },
+      {
+        id: "recap-cup-two",
+        title: "秋のカップ",
+        type: "大会",
+        date: "2025-10-10T09:00:00+09:00",
+        venue: "第二会場",
+        capacity: 10,
+        min: 1,
+        fee: 0,
+        feeUnit: "人",
+        players: [{ name: "Bob", paid: false }],
+        waitlist: [],
+        expenses: [],
+        result: { opponent: "緑チーム", home: 0, away: 1, goals: [] },
+      },
+    ],
+  });
+  const document = dom.window.document;
+  document.querySelector('[data-view="records"]').click();
+  const records = document.querySelector("#view-records");
+  assert.match(records.textContent, /Alice/);
+  assert.match(records.textContent, /Bob/);
+  assert.match(records.textContent, /参加回数・参加率/);
+  assert.match(records.textContent, /連続2回/);
+  assert.match(records.textContent, /春のカップ/);
+  assert.match(records.textContent, /第2試合/);
+  assert.equal(records.querySelectorAll(".recap-card").length, 2);
+  records.querySelector('[data-action="mvp-vote"][data-id="recap-cup-one"]').click();
+  document.querySelector("#mvpVoter").value = "Bob";
+  document.querySelector("#mvpCandidate").value = "Alice";
+  document.querySelector("#saveMvpVote").click();
+  const saved = JSON.parse(dom.window.localStorage.getItem("playbook_mvp_v1"));
+  const event = saved.events.find((item) => item.id === "recap-cup-one");
+  assert.deepEqual(event.mvpVotes, [{ voter: "Bob", candidate: "Alice" }]);
+  assert.match(document.querySelector("#view-records").textContent, /1票/);
   dom.window.close();
 });

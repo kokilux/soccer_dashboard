@@ -512,6 +512,7 @@ function go(view) {
     settlement: "会計",
     map: "大会マップ",
     history: "過去の大会",
+    records: "チーム記録",
   }[view];
   setSidebarOpen(false);
   render();
@@ -542,6 +543,7 @@ function render() {
   renderSettlement();
   renderVenueMap();
   renderHistory();
+  renderRecords();
 }
 function heading(kicker, title, description, button = "") {
   return `<div class="page-heading"><div><div class="eyebrow">${kicker}</div><h1>${title}</h1><p>${description}</p></div>${button}</div>`;
@@ -704,6 +706,121 @@ function renderHistory() {
   };
 }
 
+function eventMatchResults(event) {
+  return Array.isArray(event.results) && event.results.length
+    ? event.results
+    : event.result
+      ? [event.result]
+      : [];
+}
+function openMvpVote(event) {
+  const members = [...new Set(event.players.map((person) => String(person.name || "").trim()).filter(Boolean))];
+  if (!members.length)
+    return notify("投票の前に、大会詳細から参加メンバーを登録してください");
+  const votes = Array.isArray(event.mvpVotes) ? event.mvpVotes : [];
+  const voters = members.map((name) => {
+    const prior = votes.find((vote) => vote.voter === name);
+    return `<option value="${esc(name)}" ${prior ? `data-current-vote="${esc(prior.candidate)}"` : ""}>${esc(name)}${prior ? "（投票済み）" : ""}</option>`;
+  }).join("");
+  const candidates = members.map((name) => `<option value="${esc(name)}">${esc(name)}</option>`).join("");
+  openModal(
+    "大会MVPに投票",
+    `${event.title} · 1人1票。あとから変更できます。`,
+    `<div class="form-grid"><label class="form-field full">投票するメンバー<select class="form-select" id="mvpVoter">${voters}</select></label><label class="form-field full">MVPに選ぶメンバー<select class="form-select" id="mvpCandidate">${candidates}</select></label></div>`,
+    `<button class="btn btn-light" data-close>キャンセル</button><button class="btn btn-primary" id="saveMvpVote">投票する</button>`,
+  );
+  const voterSelect = $("#mvpVoter");
+  const restoreVote = () => {
+    const selected = voterSelect.selectedOptions[0];
+    const prior = selected?.dataset.currentVote;
+    if (prior && members.includes(prior)) $("#mvpCandidate").value = prior;
+  };
+  voterSelect.onchange = restoreVote;
+  restoreVote();
+  $("#saveMvpVote").onclick = () => {
+    const voter = voterSelect.value;
+    const candidate = $("#mvpCandidate").value;
+    if (!members.includes(voter) || !members.includes(candidate))
+      return notify("投票するメンバーとMVPを選んでください");
+    const previous = event.mvpVotes;
+    event.mvpVotes = [...votes.filter((vote) => vote.voter !== voter), { voter, candidate }];
+    if (!persist()) {
+      event.mvpVotes = previous;
+      return;
+    }
+    closeModal();
+    renderRecords();
+    notify(`${voter}さんのMVP投票を保存しました`);
+  };
+}
+function renderRecords() {
+  const el = $("#view-records");
+  if (!el) return;
+  const goalStats = new Map();
+  const assistStats = new Map();
+  for (const event of state.events) {
+    for (const match of eventMatchResults(event)) {
+      for (const goal of Array.isArray(match.goals) ? match.goals : []) {
+        const scorer = String(goal?.scorer || "").trim();
+        const assist = String(goal?.assist || "").trim();
+        if (scorer) goalStats.set(scorer, (goalStats.get(scorer) || 0) + 1);
+        if (assist) assistStats.set(assist, (assistStats.get(assist) || 0) + 1);
+      }
+    }
+  }
+  const ranking = (stats) => [...stats.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "ja"));
+  const rankRows = (rows, unit) => rows.length
+    ? `<ol class="record-ranking">${rows.map(([name, count], index) => `<li><span class="record-rank">${index + 1}</span><strong>${esc(name)}</strong><b>${count}<small>${unit}</small></b></li>`).join("")}</ol>`
+    : '<div class="record-empty">記録されたデータはまだありません。</div>';
+  const pastEvents = state.events
+    .filter((event) => dayDiff(event.date) < 0)
+    .sort((a, b) => new Date(b.date) - new Date(a.date));
+  const attendanceEvents = pastEvents.filter((event) => event.players.length > 0);
+  const attendance = new Map();
+  for (const event of attendanceEvents) {
+    for (const person of event.players) {
+      const name = String(person.name || "").trim();
+      if (!name) continue;
+      attendance.set(name, (attendance.get(name) || 0) + 1);
+    }
+  }
+  const attendanceRows = [...attendance.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "ja"));
+  const consecutiveEvents = (name) => {
+    let count = 0;
+    for (const event of attendanceEvents) {
+      if (!event.players.some((person) => person.name === name)) break;
+      count += 1;
+    }
+    return count;
+  };
+  const attendanceMarkup = attendanceRows.length
+    ? `<p class="records-note">過去のイベントのうち、参加メンバーが登録されている${attendanceEvents.length}件を集計。参加者リストに登録された回数・割合です。</p><ol class="record-ranking attendance-ranking">${attendanceRows.map(([name, count], index) => `<li><span class="record-rank">${index + 1}</span><strong>${esc(name)}</strong><span class="attendance-count">${count} / ${attendanceEvents.length}回 · 連続${consecutiveEvents(name)}回</span><b>${Math.round((count / attendanceEvents.length) * 100)}<small>%</small></b></li>`).join("")}</ol>`
+    : '<div class="record-empty">参加メンバーが登録された過去イベントはまだありません。</div>';
+  const tournamentEvents = pastEvents.filter((event) => event.type === "大会");
+  const recaps = tournamentEvents.length
+    ? `<div class="recap-grid">${tournamentEvents.map((event) => {
+        const matches = eventMatchResults(event);
+        const votes = Array.isArray(event.mvpVotes) ? event.mvpVotes : [];
+        const totals = new Map();
+        for (const vote of votes) {
+          if (vote?.candidate) totals.set(vote.candidate, (totals.get(vote.candidate) || 0) + 1);
+        }
+        const voteTally = [...totals.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "ja"));
+        const scores = matches.length
+          ? `<div class="recap-scores">${matches.map((match, index) => `<div><span>第${index + 1}試合 · ${esc(match.opponent || "対戦相手")}</span><strong>${Number(match.home) || 0} – ${Number(match.away) || 0}</strong></div>`).join("")}</div>`
+          : '<p class="record-empty compact">試合結果は未登録です。</p>';
+        const votesMarkup = voteTally.length
+          ? `<ol class="mvp-tally">${voteTally.map(([name, count]) => `<li><span>${esc(name)}</span><b>${count}票</b></li>`).join("")}</ol>`
+          : '<p class="record-empty compact">まだ投票はありません。</p>';
+        return `<article class="panel recap-card"><div class="recap-card-head"><div><span class="eyebrow">大会の振り返り</span><h3>${esc(event.title)}</h3><p>${fmtDate(event.date, { year: "numeric", month: "long", day: "numeric" })} · ${esc(event.venue)}</p></div><button class="btn btn-light btn-sm" data-open="${esc(event.id)}">詳細</button></div><div class="recap-section"><h4>試合結果 <span>${matches.length}試合</span></h4>${scores}</div><div class="recap-section"><div class="mvp-section-heading"><h4>MVP投票 <span>${votes.length}票</span></h4><button class="btn btn-primary btn-sm" data-action="mvp-vote" data-id="${esc(event.id)}" ${event.players.length ? "" : "disabled"}>${votes.some((vote) => vote.voter === state.currentUser) ? "投票・変更" : "投票する"}</button></div>${votesMarkup}</div></article>`;
+      }).join("")}</div>`
+    : '<div class="record-empty">過去の大会が開催されると、振り返りカードがここに表示されます。</div>';
+  el.innerHTML = `${heading("CLUB STATS", "チーム記録", "ゴールの記録、参加メンバー、大会の思い出をまとめてチェック。")}
+    <section class="records-section"><div class="records-section-title"><div><span class="eyebrow">PLAYER LEADERS</span><h2>得点・アシストランキング</h2><p>大会ごとの複数試合結果から集計</p></div></div><div class="leaderboard-grid"><article class="panel leaderboard-card"><h3>⚽ 得点ランキング</h3>${rankRows(ranking(goalStats), "点")}</article><article class="panel leaderboard-card"><h3>↗ アシストランキング</h3>${rankRows(ranking(assistStats), "回")}</article></div></section>
+    <section class="records-section"><div class="records-section-title"><div><span class="eyebrow">ATTENDANCE</span><h2>参加回数・参加率</h2><p>開催終了イベントの参加メンバー記録から集計</p></div></div><div class="panel attendance-panel">${attendanceMarkup}</div></section>
+    <section class="records-section"><div class="records-section-title"><div><span class="eyebrow">TOURNAMENT RECAP</span><h2>大会の振り返り・MVP投票</h2><p>大会ごとのスコアを見返し、メンバーでMVPを選ぼう</p></div></div>${recaps}</section>`;
+}
 function renderTournaments() {
   const el = $("#view-tournaments");
   if (!el) return;
@@ -1852,6 +1969,7 @@ function handleAction(el) {
   if (action === "edit-roster") return openMemberModal(e, false, true);
   if (action === "expense") return openExpenseModal(e);
   if (action === "result") return resultModal(e);
+  if (action === "mvp-vote") return openMvpVote(e);
   if (action === "paid") {
     const p = e.players[+el.dataset.index];
     p.paid = !p.paid;
