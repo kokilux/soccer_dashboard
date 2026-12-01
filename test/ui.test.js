@@ -1422,7 +1422,7 @@ test("match result records goal scorers and optional assists and keeps them on e
   document.querySelector("#homeScore").value = "2";
   document.querySelector("#awayScore").value = "1";
   document.querySelector("#opponent").value = "ブルーチーム";
-  document.querySelector("#addGoalEntry").click();
+  document.querySelector('[data-add-goal="0"]').click();
   assert.equal(document.querySelector('[data-goal-scorer="0"]')?.tagName, "SELECT");
   assert.deepEqual(
     [...document.querySelector('[data-goal-scorer="0"]').options]
@@ -1433,8 +1433,14 @@ test("match result records goal scorers and optional assists and keeps them on e
   assert.equal(document.querySelector('[data-goal-assist="0"]')?.tagName, "SELECT");
   document.querySelector('[data-goal-scorer="0"]').value = "田中";
   document.querySelector('[data-goal-assist="0"]').value = "佐藤";
-  document.querySelector("#addGoalEntry").click();
+  document.querySelector('[data-add-goal="0"]').click();
   document.querySelector('[data-goal-scorer="1"]').value = "佐藤";
+  document.querySelector("#addMatchResult").click();
+  document.querySelector('[data-match-opponent="1"]').value = "レッドチーム";
+  document.querySelector('[data-match-home="1"]').value = "1";
+  document.querySelector('[data-match-away="1"]').value = "0";
+  document.querySelector('[data-add-goal="1"]').click();
+  document.querySelector('[data-match-card="1"] [data-goal-scorer="0"]').value = "田中";
   document.querySelector("#saveResult").click();
   const saved = JSON.parse(dom.window.localStorage.getItem("playbook_mvp_v1"));
   const match = saved.events.find((event) => event.id === "scorer-match");
@@ -1442,12 +1448,20 @@ test("match result records goal scorers and optional assists and keeps them on e
     { scorer: "田中", assist: "佐藤" },
     { scorer: "佐藤", assist: "" },
   ]);
+  assert.equal(match.results.length, 2);
+  assert.equal(match.results[1].opponent, "レッドチーム");
+  assert.deepEqual(match.results[1].goals, [{ scorer: "田中", assist: "" }]);
+  assert.equal(document.querySelectorAll("#modalRoot .result-match-card").length, 2);
   const resultSection = document.querySelector("#modalRoot");
   assert.match(resultSection.textContent, /得点者/);
   assert.match(resultSection.textContent, /アシスト：佐藤/);
   resultSection.querySelector('[data-action="result"]').click();
-  assert.equal(document.querySelectorAll("#goalEntries .goal-entry-row").length, 2);
-  assert.equal(document.querySelector('[data-goal-assist="0"]').value, "佐藤");
+  assert.equal(document.querySelectorAll("#matchResults .result-match-card").length, 2);
+  assert.equal(
+    document.querySelectorAll('[data-match-card="0"] .goal-entry-row').length,
+    2,
+  );
+  assert.equal(document.querySelector('[data-match-card="0"] [data-goal-assist="0"]').value, "佐藤");
   dom.window.close();
 });
 
@@ -1464,7 +1478,7 @@ test("does not save a scorer entry without a scorer or with more recorded goals 
   eventCard.click();
   document.querySelector('[data-action="result"]').click();
   document.querySelector("#homeScore").value = "0";
-  document.querySelector("#addGoalEntry").click();
+  document.querySelector('[data-add-goal="0"]').click();
   document.querySelector("#saveResult").click();
   assert.ok(document.querySelector("#modalRoot .modal"));
   assert.equal(
@@ -1501,7 +1515,7 @@ test("allows manual scorer and assist names when a past tournament has no partic
   document.querySelector('[data-open="past-empty-roster"]').click();
   document.querySelector('[data-action="result"]').click();
   document.querySelector("#homeScore").value = "1";
-  document.querySelector("#addGoalEntry").click();
+  document.querySelector('[data-add-goal="0"]').click();
   assert.equal(document.querySelector('[data-goal-scorer="0"]')?.tagName, "INPUT");
   assert.equal(document.querySelector('[data-goal-assist="0"]')?.tagName, "INPUT");
   document.querySelector('[data-goal-scorer="0"]').value = "過去大会の得点者";

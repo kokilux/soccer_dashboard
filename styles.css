@@ -2863,3 +2863,10 @@ body {
   .goal-entry-row label + label { grid-row: 2; }
   .goal-entry-row .row-action { grid-column: 2; grid-row: 1 / span 2; }
 }
+.result-matches-form { display: grid; gap: 12px; }
+.result-match-list { display: grid; gap: 12px; margin-top: 12px; }
+.result-match-card { padding: 14px; border: 1px solid #e8ebe8; border-radius: 12px; background: #fff; }
+.result-match-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; color: #34423a; font-size: 12px; }
+.result-match-heading > span { color: #737b76; font-weight: 500; }
+.result-match-card .result-row { margin-top: 8px; }
+.result-match-card .goal-scorers-field { margin-top: 8px; }
