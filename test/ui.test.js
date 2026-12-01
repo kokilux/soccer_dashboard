@@ -1528,3 +1528,48 @@ test("allows manual scorer and assist names when a past tournament has no partic
   ]);
   dom.window.close();
 });
+
+test("allows editing participant records after a tournament has ended", () => {
+  const dom = boot({
+    currentUser: "管理者",
+    events: [
+      {
+        id: "past-roster-edit",
+        title: "開催終了大会",
+        type: "大会",
+        date: "2025-03-01T09:00:00+09:00",
+        venue: "過去の会場",
+        capacity: 1,
+        min: 1,
+        fee: 0,
+        feeUnit: "人",
+        players: [{ name: "既存参加者", paid: false }],
+        waitlist: [],
+        expenses: [],
+      },
+    ],
+  });
+  const document = dom.window.document;
+  document.querySelector('[data-view="history"]').click();
+  document.querySelector('[data-open="past-roster-edit"]').click();
+  const editButton = document.querySelector('[data-action="edit-roster"]');
+  assert.ok(editButton);
+  editButton.click();
+  document.querySelector("#memberNames").value = "あとから追加した参加者";
+  document.querySelector("#addMember").click();
+  let saved = JSON.parse(dom.window.localStorage.getItem("playbook_mvp_v1"));
+  let event = saved.events.find((item) => item.id === "past-roster-edit");
+  assert.deepEqual(
+    event.players.map((person) => person.name),
+    ["既存参加者", "あとから追加した参加者"],
+  );
+  assert.equal(event.waitlist.length, 0);
+  document.querySelector('[data-open="past-roster-edit"]').click();
+  document
+    .querySelector('[data-action="remove-player"][data-index="1"]')
+    .click();
+  saved = JSON.parse(dom.window.localStorage.getItem("playbook_mvp_v1"));
+  event = saved.events.find((item) => item.id === "past-roster-edit");
+  assert.deepEqual(event.players.map((person) => person.name), ["既存参加者"]);
+  dom.window.close();
+});
