@@ -316,7 +316,8 @@ let activeView = "dashboard",
   historySearch = "",
   toastTimer,
   calendarCursor = null,
-  selectedCalendarDay = "";
+  selectedCalendarDay = "",
+  localRecoveryPrompted = false;
 const $ = (s) => document.querySelector(s),
   $$ = (s) => [...document.querySelectorAll(s)];
 const esc = (s) =>
@@ -2188,6 +2189,56 @@ function normalizeSharedPayload(payload, displayName = sharedDisplayName()) {
       }),
   };
 }
+function localRecoveryEvents() {
+  const currentEvents = Array.isArray(state?.events) ? state.events : [];
+  const existingIds = new Set(currentEvents.map((event) => String(event.id || "")));
+  const existingSources = new Set(currentEvents.map((event) => String(event.source || "")).filter(Boolean));
+  return Array.isArray(localMigrationState?.events)
+    ? localMigrationState.events.filter((event) =>
+        event &&
+        typeof event === "object" &&
+        !["e1", "e2", "e3"].includes(event.id) &&
+        !existingIds.has(String(event.id || "")) &&
+        (!event.source || !existingSources.has(String(event.source))),
+      )
+    : [];
+}
+function localRecoveryEventCount() {
+  return localRecoveryEvents().length;
+}
+function offerLocalDataRecovery() {
+  const missingEvents = localRecoveryEvents();
+  if (!missingEvents.length || !sharedTeam || document.querySelector("#modalRoot .modal")) return;
+  openModal(
+    "この端末に以前のデータがあります",
+    "共有にない端末内イベントが見つかりました。",
+    `<div class="shared-settings-copy"><p>このブラウザに保存されている<strong>${missingEvents.length}件</strong>のイベントを、共有データに追加できます。</p><p>現在の共有イベントはそのまま残ります。端末内の保存データも削除しません。</p></div>`,
+    `<button class="btn btn-light" data-close>今回はしない</button><button class="btn btn-primary" id="restoreLocalDataNow">不足分を共有に追加</button>`,
+  );
+  $("#restoreLocalDataNow").onclick = async () => {
+    const button = $("#restoreLocalDataNow");
+    button.disabled = true;
+    button.textContent = "追加しています…";
+    const previous = state;
+    const restored = normalizeSharedPayload(
+      { ...state, events: [...state.events, ...missingEvents] },
+      sharedDisplayName(),
+    );
+    try {
+      const result = await window.MFCShared.saveTeamState(restored);
+      state = restored;
+      sharedTeam.revision = result.revision;
+      closeModal();
+      render();
+      notify(`${missingEvents.length}件の端末内イベントを共有に追加しました`);
+    } catch (error) {
+      state = previous;
+      button.disabled = false;
+      button.textContent = "不足分を共有に追加";
+      notify(`追加できませんでした: ${error.message}`);
+    }
+  };
+}
 function loginErrorMessage(error) {
   const code = String(error?.code || "").toLowerCase();
   const message = String(error?.message || "");
@@ -2412,6 +2463,11 @@ function applySharedSnapshot(snapshot, announce = false) {
         member.id && member.name && member.name !== PLACEHOLDER_MEMBER,
     );
   guestMode = Boolean(window.MFCShared.isAnonymous());
+  const shouldOfferLocalRecovery =
+    !guestMode &&
+    !localRecoveryPrompted &&
+    localRecoveryEventCount() > 0;
+  if (shouldOfferLocalRecovery) localRecoveryPrompted = true;
   state = normalizeSharedPayload(snapshot.payload, sharedDisplayName());
   $("#sharedGate").hidden = true;
   document.body.classList.remove("shared-gate-open", "guest-workspace");
@@ -2424,6 +2480,7 @@ function applySharedSnapshot(snapshot, announce = false) {
     ? "ゲストとして利用中 · メンバーログイン"
     : `${snapshot.name} · メンバー設定`;
   render();
+  if (shouldOfferLocalRecovery) setTimeout(offerLocalDataRecovery, 0);
   if (announce) notify("他のメンバーの変更を同期しました");
   if (!sharedRefreshTimer) {
     sharedRefreshTimer = setInterval(() => syncSharedState(true), 15000);
@@ -2482,6 +2539,56 @@ async function initializeSharedMode() {
   guestMode = window.MFCShared.isAnonymous();
   await enterSharedWorkspace();
 }
+async function openStateBackupsModal() {
+  const teamId = sharedTeam?.id;
+  if (!teamId) return notify("共有スペースに接続してからお試しください。");
+  openModal(
+    "データのバックアップ",
+    "データ変更前の自動保存から復元できます。",
+    '<div class="record-empty">バックアップを読み込んでいます…</div>',
+    '<button class="btn btn-light" data-close>閉じる</button>',
+  );
+  try {
+    const backups = await window.MFCShared.listStateBackups(teamId);
+    if (!$("#modalRoot .modal")) return;
+    const list = Array.isArray(backups) ? backups : [];
+    $("#modalRoot .modal-body").innerHTML = list.length
+      ? `<p class="backup-retention-note">共有データの変更前スナップショットを最大100件保存します。復元すると、現在の状態も自動でバックアップされます。</p><div class="backup-list">${list.map((backup) => `<article class="backup-row"><div><strong>${esc(fmtDate(backup.savedAt, { year: "numeric", month: "numeric", day: "numeric" }))} ${esc(fmtTime(backup.savedAt))}</strong><small>イベント${Number(backup.eventCount) || 0}件 · revision ${Number(backup.revision) || 0}</small></div><button class="btn btn-light btn-sm" type="button" data-select-backup="${esc(backup.id)}" data-backup-date="${esc(backup.savedAt)}" data-backup-events="${Number(backup.eventCount) || 0}">この時点に戻す</button></article>`).join("")}</div>`
+      : '<div class="record-empty">まだバックアップはありません。今後、共有データを変更すると自動で保存されます。</div>';
+    $$("[data-select-backup]").forEach((button) => {
+      button.onclick = () => {
+        const backupId = button.dataset.selectBackup;
+        const savedAt = button.dataset.backupDate;
+        const eventCount = button.dataset.backupEvents;
+        openModal(
+          "バックアップから復元",
+          "選択した時点の共有データに置き換えます。",
+          `<div class="shared-settings-copy"><p><strong>${esc(fmtDate(savedAt, { year: "numeric", month: "long", day: "numeric" }))} ${esc(fmtTime(savedAt))}</strong> の状態（イベント${esc(eventCount)}件）に戻します。</p><p>現在の状態も復元前に自動保存されます。復元後も、もう一度バックアップから戻せます。</p></div>`,
+          '<button class="btn btn-light" data-close>キャンセル</button><button class="btn btn-primary" id="confirmBackupRestore">この状態に復元</button>',
+        );
+        $("#confirmBackupRestore").onclick = async () => {
+          const confirmButton = $("#confirmBackupRestore");
+          confirmButton.disabled = true;
+          confirmButton.textContent = "復元しています…";
+          try {
+            await window.MFCShared.restoreStateBackup(teamId, backupId);
+            const snapshot = await window.MFCShared.loadTeam(teamId);
+            closeModal();
+            applySharedSnapshot(snapshot);
+            notify("共有データをバックアップ時点に復元しました");
+          } catch (error) {
+            confirmButton.disabled = false;
+            confirmButton.textContent = "この状態に復元";
+            notify(`復元に失敗しました: ${error.message}`);
+          }
+        };
+      };
+    });
+  } catch (error) {
+    if ($("#modalRoot .modal"))
+      $("#modalRoot .modal-body").innerHTML = `<div class="shared-gate-alert"><strong>バックアップを読み込めませんでした</strong><p>${esc(error.message)}</p><small>データベースでバックアップ機能の移行が適用されているか確認してください。</small></div>`;
+  }
+}
 function openAccountPanel() {
   if (guestMode) {
     openModal(
@@ -2505,9 +2612,44 @@ function openAccountPanel() {
   openModal(
     "メンバーアカウント",
     sharedTeam?.name || TEAM_NAME,
-    `<div class="shared-team-info"><p>メンバーとしてログイン中です。参加登録と自分の支払いを管理できます。</p><small>アカウント: ${esc(window.MFCShared.getSession()?.user?.email || "")}</small></div>`,
-    '<button class="btn btn-light" data-close>閉じる</button><button class="btn btn-soft" id="sharedLogout">ゲストに切り替える</button>',
+    `<div class="shared-team-info"><p>メンバーとしてログイン中です。参加登録と自分の支払いを管理できます。</p><small>アカウント: ${esc(window.MFCShared.getSession()?.user?.email || "")}</small></div><label class="form-field shared-display-name-field"><span>表示名</span><input id="accountDisplayName" type="text" maxlength="40" value="${esc(sharedDisplayName())}" autocomplete="name" required><small>変更した表示名は、今後の参加登録などに使われます。</small></label><div id="accountProfileMessage" class="shared-profile-message" role="status" aria-live="polite"></div>`,
+    '<button class="btn btn-light" data-close>閉じる</button><button class="btn btn-light" id="openStateBackups">データのバックアップ</button><button class="btn btn-primary" id="saveDisplayName">表示名を保存</button><button class="btn btn-soft" id="sharedLogout">ゲストに切り替える</button>',
   );
+  $("#saveDisplayName").onclick = async () => {
+    const input = $("#accountDisplayName");
+    const button = $("#saveDisplayName");
+    const message = $("#accountProfileMessage");
+    const newName = input.value.trim();
+    if (!newName) {
+      message.textContent = "表示名を入力してください。";
+      input.focus();
+      return;
+    }
+    button.disabled = true;
+    message.textContent = "保存しています…";
+    try {
+      const memberId = currentMemberId();
+      await window.MFCShared.updateDisplayName(newName);
+      state.currentUser = newName;
+      if (memberId) {
+        for (const event of state.events) {
+          for (const person of [...event.players, ...event.waitlist])
+            if (person.userId === memberId) person.name = newName;
+        }
+      }
+      persist();
+      $("#accountButton").textContent = initials(newName);
+      $("#accountButton").title = `${sharedTeam?.name || TEAM_NAME} · メンバー設定`;
+      render();
+      message.textContent = "表示名を保存しました。";
+      notify("表示名を更新しました");
+    } catch (error) {
+      message.textContent = `保存に失敗しました: ${error.message}`;
+    } finally {
+      button.disabled = false;
+    }
+  };
+  $("#openStateBackups").onclick = openStateBackupsModal;
   $("#sharedLogout").onclick = async () => {
     closeModal();
     await window.MFCShared.signOut();

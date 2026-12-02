@@ -370,6 +370,171 @@ test("a signed-in member can view and update only their own payment", async () =
   dom.window.close();
 });
 
+test("members can update their display name and open automatic backups", async () => {
+  const saves = [];
+  const calls = [];
+  let revision = 4;
+  const dom = new JSDOM(html, {
+    url: "https://mfc.test/",
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+  });
+  dom.window.localStorage.setItem(
+    "mfc_auth_session_v1",
+    JSON.stringify({
+      access_token: "member-jwt",
+      refresh_token: "refresh-token",
+      user: {
+        id: "member-self",
+        email: "self@example.com",
+        user_metadata: { full_name: "Old Name" },
+      },
+    }),
+  );
+  dom.window.MFC_SUPABASE_CONFIG = {
+    url: "https://mickey.supabase.co",
+    anonKey: "public-anon-key",
+  };
+  dom.window.fetch = async (url, options = {}) => {
+    const path = String(url);
+    calls.push({ path, options });
+    if (path.endsWith("/rpc/get_or_create_club"))
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          id: "club-1",
+          name: "MICKEY FOOTBALL CLUB",
+          revision,
+          payload: {
+            events: [{
+              id: "own-event", title: "自分の予定", type: "練習会",
+              date: "2027-01-20T10:00:00+09:00", venue: "会場",
+              capacity: 10, min: 2, fee: 0, feeUnit: "人",
+              players: [{ name: "Old Name", userId: "member-self", paid: false }],
+              waitlist: [], expenses: [],
+            }],
+          },
+        }),
+      };
+    if (path.endsWith("/auth/v1/user"))
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          id: "member-self", email: "self@example.com",
+          user_metadata: { full_name: "New Name" },
+        }),
+      };
+    if (path.endsWith("/rpc/save_team_state")) {
+      saves.push(JSON.parse(options.body).p_payload);
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ revision: ++revision }),
+      };
+    }
+    if (path.endsWith("/rpc/list_team_state_backups"))
+      return { ok: true, status: 200, text: async () => "[]" };
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  dom.window.eval(sharedScript);
+  dom.window.eval(script);
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
+  const document = dom.window.document;
+  document.querySelector("#accountButton").click();
+  assert.equal(document.querySelector("#accountDisplayName").value, "Old Name");
+  document.querySelector("#accountDisplayName").value = "New Name";
+  document.querySelector("#saveDisplayName").click();
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
+  assert.ok(calls.some(({ path }) => path.endsWith("/auth/v1/user")));
+  assert.equal(document.querySelector("#accountButton").textContent, "N");
+  assert.equal(
+    saves.at(-1).events[0].players[0].name,
+    "New Name",
+  );
+  document.querySelector("#openStateBackups").click();
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
+  assert.match(document.querySelector("#modalRoot").textContent, /まだバックアップはありません/);
+  assert.ok(calls.some(({ path }) => path.endsWith("/rpc/list_team_state_backups")));
+  dom.window.close();
+});
+
+test("member recovery merges locally saved events into the current shared state", async () => {
+  const saves = [];
+  let revision = 2;
+  const dom = new JSDOM(html, {
+    url: "https://mfc.test/",
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+  });
+  dom.window.localStorage.setItem(
+    "mfc_auth_session_v1",
+    JSON.stringify({
+      access_token: "member-jwt",
+      refresh_token: "refresh-token",
+      user: {
+        id: "member-self",
+        email: "self@example.com",
+        user_metadata: { full_name: "Member" },
+      },
+    }),
+  );
+  dom.window.localStorage.setItem("playbook_mvp_v1", JSON.stringify({
+    currentUser: "Member",
+    events: [{
+      id: "local-only-event", title: "端末に残った予定", type: "大会",
+      date: "2027-02-01T10:00:00+09:00", venue: "会場",
+      capacity: 12, min: 8, fee: 0, feeUnit: "チーム",
+      players: [], waitlist: [], expenses: [],
+    }],
+  }));
+  dom.window.MFC_SUPABASE_CONFIG = {
+    url: "https://mickey.supabase.co",
+    anonKey: "public-anon-key",
+  };
+  dom.window.fetch = async (url, options = {}) => {
+    const path = String(url);
+    if (path.endsWith("/rpc/get_or_create_club"))
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          id: "club-1", name: "MICKEY FOOTBALL CLUB", revision,
+          payload: { currentUser: "", events: [{
+            id: "already-shared-event", title: "共有にある予定", type: "大会",
+            date: "2027-01-01T10:00:00+09:00", venue: "共有会場",
+            capacity: 12, min: 8, fee: 0, feeUnit: "チーム",
+            players: [], waitlist: [], expenses: [],
+          }] },
+        }),
+      };
+    if (path.endsWith("/rpc/save_team_state")) {
+      saves.push(JSON.parse(options.body).p_payload);
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ revision: ++revision }),
+      };
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  dom.window.eval(sharedScript);
+  dom.window.eval(script);
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 50));
+  const document = dom.window.document;
+  assert.match(document.querySelector("#modalRoot").textContent, /現在の共有イベントはそのまま残ります/);
+  document.querySelector("#restoreLocalDataNow").click();
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
+  const restoredEvents = saves.at(-1).events;
+  assert.deepEqual(
+    restoredEvents.map((event) => event.id).sort(),
+    ["already-shared-event", "local-only-event"],
+  );
+  assert.match(document.querySelector("#dashboardEvents").textContent, /端末に残った予定/);
+  dom.window.close();
+});
+
 test("signed-in member gets a self-registration CTA that registers their account directly", async () => {
   const saves = [];
   let revision = 1;
