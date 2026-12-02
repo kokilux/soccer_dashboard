@@ -152,6 +152,79 @@ test("guest signs in anonymously and loads the single fixed club workspace", asy
   dom.window.close();
 });
 
+test("updates the authenticated member display name in user metadata", async () => {
+  const calls = [];
+  const dom = boot(async (url, options = {}) => {
+    calls.push({ url: String(url), options });
+    if (String(url).includes("/auth/v1/token?grant_type=password"))
+      return jsonResponse({
+        access_token: "member-jwt",
+        refresh_token: "refresh-token",
+        user: { id: "user-1", email: "member@example.com" },
+      });
+    if (String(url).endsWith("/auth/v1/user"))
+      return jsonResponse({
+        id: "user-1",
+        email: "member@example.com",
+        user_metadata: { full_name: "New Name" },
+      });
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  const shared = dom.window.MFCShared;
+  await shared.signIn("member@example.com", "password123");
+  const user = await shared.updateDisplayName("  New Name  ");
+  const update = calls.find((call) => call.url.endsWith("/auth/v1/user"));
+  assert.equal(update.options.method, "PUT");
+  assert.equal(update.options.headers.Authorization, "Bearer member-jwt");
+  assert.deepEqual(JSON.parse(update.options.body), {
+    data: { full_name: "New Name" },
+  });
+  assert.equal(user.user_metadata.full_name, "New Name");
+  assert.equal(shared.getSession().user.user_metadata.full_name, "New Name");
+  dom.window.close();
+});
+
+test("lists and restores only through authenticated backup RPC endpoints", async () => {
+  const calls = [];
+  const dom = boot(async (url, options = {}) => {
+    calls.push({ url: String(url), options });
+    if (String(url).includes("/auth/v1/token?grant_type=password"))
+      return jsonResponse({
+        access_token: "member-jwt",
+        refresh_token: "refresh-token",
+        user: { id: "user-1", email: "member@example.com" },
+      });
+    if (String(url).endsWith("/rpc/list_team_state_backups"))
+      return jsonResponse([{ id: "backup-1", eventCount: 3 }]);
+    if (String(url).endsWith("/rpc/restore_team_state_backup"))
+      return jsonResponse({ revision: 8 });
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  const shared = dom.window.MFCShared;
+  await shared.signIn("member@example.com", "password123");
+  assert.equal(
+    JSON.stringify(await shared.listStateBackups("team-1")),
+    JSON.stringify([{ id: "backup-1", eventCount: 3 }]),
+  );
+  assert.equal(
+    JSON.stringify(await shared.restoreStateBackup("team-1", "backup-1")),
+    JSON.stringify({ revision: 8 }),
+  );
+  const listCall = calls.find((call) =>
+    call.url.endsWith("/rpc/list_team_state_backups"),
+  );
+  const restoreCall = calls.find((call) =>
+    call.url.endsWith("/rpc/restore_team_state_backup"),
+  );
+  assert.equal(listCall.options.headers.Authorization, "Bearer member-jwt");
+  assert.deepEqual(JSON.parse(listCall.options.body), { p_team_id: "team-1" });
+  assert.deepEqual(JSON.parse(restoreCall.options.body), {
+    p_team_id: "team-1",
+    p_backup_id: "backup-1",
+  });
+  dom.window.close();
+});
+
 test("sends password recovery emails and updates a password with the recovery access token", async () => {
   const calls = [];
   const dom = boot(async (url, options = {}) => {

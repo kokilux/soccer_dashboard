@@ -2916,3 +2916,69 @@ body {
   .attendance-ranking li > b { grid-column: 2 / -1; justify-self: end; }
   .attendance-count { white-space: nowrap; }
 }
+
+.shared-display-name-field {
+  display: grid;
+  gap: 8px;
+  margin: 18px 0 8px;
+}
+.shared-display-name-field > span {
+  color: var(--ink, #17312b);
+  font-size: 13px;
+  font-weight: 700;
+}
+.shared-display-name-field input {
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--line, #dce5e1);
+  border-radius: 10px;
+  background: var(--surface, #fff);
+  color: var(--ink, #17312b);
+  font: inherit;
+}
+.shared-display-name-field small,
+.shared-profile-message,
+.backup-retention-note {
+  color: var(--muted, #64736e);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.shared-profile-message {
+  min-height: 1.5em;
+  margin-bottom: 8px;
+}
+.backup-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+}
+.backup-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px;
+  border: 1px solid var(--line, #dce5e1);
+  border-radius: 12px;
+  background: var(--surface, #fff);
+}
+.backup-row > div {
+  display: grid;
+  gap: 4px;
+}
+.backup-row strong {
+  color: var(--ink, #17312b);
+  font-size: 13px;
+}
+.backup-row small {
+  color: var(--muted, #64736e);
+  font-size: 11px;
+}
+@media (max-width: 540px) {
+  .modal-foot:has(#openStateBackups) {
+    flex-wrap: wrap;
+  }
+  .backup-row {
+    align-items: flex-start;
+  }
+}

@@ -139,6 +139,29 @@
     return readResponse(response);
   }
 
+  async function updateDisplayName(displayName) {
+    if (!session?.access_token) throw new Error("メンバーログインが必要です。");
+    const response = await fetch(`${baseUrl()}/auth/v1/user`, {
+      method: "PUT",
+      headers: authHeaders(session.access_token),
+      body: JSON.stringify({ data: { full_name: displayName.trim() } }),
+    });
+    const user = await readResponse(response);
+    saveSession({ ...session, user: user.user || user });
+    return user.user || user;
+  }
+
+  async function listStateBackups(teamId) {
+    return rpc("list_team_state_backups", { p_team_id: teamId });
+  }
+
+  async function restoreStateBackup(teamId, backupId) {
+    return rpc("restore_team_state_backup", {
+      p_team_id: teamId,
+      p_backup_id: backupId,
+    });
+  }
+
   async function updatePassword(password, accessToken = session?.access_token) {
     if (!accessToken) throw new Error("パスワード再設定リンクが無効です。再設定メールをもう一度送信してください。");
     const response = await fetch(`${baseUrl()}/auth/v1/user`, {
@@ -224,6 +247,9 @@
     signIn,
     requestPasswordReset,
     updatePassword,
+    updateDisplayName,
+    listStateBackups,
+    restoreStateBackup,
     signInAnonymously,
     isAnonymous,
     signOut,
