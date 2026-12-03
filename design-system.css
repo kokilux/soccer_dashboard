@@ -2746,6 +2746,12 @@ body {
 .member-panel .panel-head {
   margin-bottom: 8px;
 }
+.past-tournament-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
 .member-panel .detail-section-title .panel-subtitle {
   display: none;
 }

@@ -1486,6 +1486,117 @@ test("map pin popup shows only the venue name", async () => {
   dom.window.close();
 });
 
+test("past tournament details allow adding participants to the historical roster", () => {
+  const pastTournament = {
+    id: "past-tournament-registration",
+    title: "過去大会の参加登録テスト",
+    type: "大会",
+    date: "2020-06-20T09:00:00+09:00",
+    venue: "過去の会場",
+    capacity: 1,
+    min: 1,
+    fee: 0,
+    feeUnit: "人",
+    players: [{ name: "すでに参加した人", paid: false }],
+    waitlist: [],
+    expenses: [],
+  };
+  const dom = boot({ currentUser: "Koki", events: [pastTournament] });
+  const document = dom.window.document;
+  document.querySelector("[data-view='history']").click();
+  document.querySelector("#view-history [data-open='past-tournament-registration']").click();
+  const joinButton = document.querySelector("#modalRoot [data-action='join']");
+  assert.ok(joinButton);
+  assert.equal(joinButton.disabled, false);
+  assert.match(document.querySelector("#modalRoot").textContent, /チーム内の参加記録を追加できます/);
+  joinButton.click();
+  assert.match(document.querySelector("#modalRoot").textContent, /開催終了大会の参加メンバーを編集/);
+  document.querySelector("#memberNames").value = "Koki";
+  document.querySelector("#addMember").click();
+  const saved = JSON.parse(dom.window.localStorage.getItem("playbook_mvp_v1"));
+  const savedTournament = saved.events.find((event) => event.id === pastTournament.id);
+  assert.deepEqual(savedTournament.players.map((person) => person.name), [
+    "すでに参加した人",
+    "Koki",
+  ]);
+  assert.deepEqual(savedTournament.waitlist, []);
+  dom.window.close();
+});
+
+test("signed-in members can self-register for a past tournament regardless of roster capacity", async () => {
+  const saves = [];
+  let revision = 3;
+  const dom = new JSDOM(html, {
+    url: "https://mfc.test/",
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+  });
+  dom.window.localStorage.setItem("mfc_auth_session_v1", JSON.stringify({
+    access_token: "member-jwt",
+    refresh_token: "refresh-token",
+    user: {
+      id: "member-past",
+      email: "member@example.com",
+      user_metadata: { full_name: "Past Player" },
+    },
+  }));
+  dom.window.MFC_SUPABASE_CONFIG = {
+    url: "https://mickey.supabase.co",
+    anonKey: "public-anon-key",
+  };
+  dom.window.fetch = async (url, options = {}) => {
+    const path = String(url);
+    if (path.endsWith("/rpc/get_or_create_club"))
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          id: "club-past",
+          name: "MICKEY FOOTBALL CLUB",
+          revision,
+          payload: { currentUser: "", events: [{
+            id: "shared-past-tournament",
+            title: "共有済みの過去大会",
+            type: "大会",
+            date: "2020-06-20T09:00:00+09:00",
+            venue: "過去の会場",
+            capacity: 1,
+            min: 1,
+            fee: 0,
+            feeUnit: "人",
+            players: [{ name: "過去参加者", paid: false }],
+            waitlist: [],
+            expenses: [],
+          }] },
+        }),
+      };
+    if (path.endsWith("/rpc/save_team_state")) {
+      saves.push(JSON.parse(options.body).p_payload);
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ revision: ++revision }),
+      };
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  dom.window.eval(sharedScript);
+  dom.window.eval(script);
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 30));
+  const document = dom.window.document;
+  document.querySelector("[data-view='history']").click();
+  document.querySelector("#view-history [data-open='shared-past-tournament']").click();
+  const joinButton = document.querySelector("#modalRoot [data-action='join']");
+  assert.ok(joinButton);
+  assert.equal(joinButton.disabled, false);
+  joinButton.click();
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 30));
+  const savedTournament = saves.at(-1).events.find((event) => event.id === "shared-past-tournament");
+  assert.ok(savedTournament.players.some((person) => person.userId === "member-past"));
+  assert.deepEqual(savedTournament.waitlist, []);
+  dom.window.close();
+});
+
 test("archives expired tournaments instead of showing them in the dashboard", () => {
   const dom = boot({
     currentUser: "メンバー",
