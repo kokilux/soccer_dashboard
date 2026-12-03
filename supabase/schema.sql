@@ -1,5 +1,6 @@
 -- Mickey Football Club shared workspace (Supabase / PostgreSQL)
--- Run this once in Supabase SQL Editor before enabling shared mode.
+-- Run this once in Supabase SQL Editor for a fresh project. Safe to re-run.
+-- Includes the single-club guest model and automatic state backups.
 
 create table if not exists public.team_spaces (
   id uuid primary key default gen_random_uuid(),
@@ -46,165 +47,24 @@ $$;
 revoke all on function public.is_team_member(uuid) from public, anon;
 grant execute on function public.is_team_member(uuid) to authenticated;
 
+drop policy if exists "team members can view their workspace" on public.team_spaces;
 create policy "team members can view their workspace"
 on public.team_spaces for select to authenticated
 using (public.is_team_member(id));
 
+drop policy if exists "members can view their team roster" on public.team_members;
 create policy "members can view their team roster"
 on public.team_members for select to authenticated
 using (public.is_team_member(team_id));
 
+drop policy if exists "members can read shared team state" on public.team_state;
 create policy "members can read shared team state"
 on public.team_state for select to authenticated
 using (public.is_team_member(team_id));
 
 revoke all on public.team_spaces, public.team_members, public.team_state from anon, authenticated;
-grant select on public.team_spaces, public.team_members, public.team_state to authenticated;
 
-create or replace function public.create_team(p_name text, p_payload jsonb)
-returns jsonb
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  v_user uuid := auth.uid();
-  v_team public.team_spaces%rowtype;
-  v_payload jsonb := coalesce(p_payload, '{"events":[],"teamMembers":[]}'::jsonb);
-begin
-  if v_user is null then raise exception 'AUTH_REQUIRED' using errcode = '28000'; end if;
-  if char_length(trim(coalesce(p_name, ''))) not between 1 and 80 then
-    raise exception 'TEAM_NAME_REQUIRED' using errcode = '22023';
-  end if;
-  if pg_column_size(v_payload) > 2000000 then
-    raise exception 'TEAM_STATE_TOO_LARGE' using errcode = '22023';
-  end if;
-
-  insert into public.team_spaces(name, owner_id)
-  values (trim(p_name), v_user)
-  returning * into v_team;
-  insert into public.team_members(team_id, user_id, role)
-  values (v_team.id, v_user, 'owner');
-  insert into public.team_state(team_id, payload)
-  values (v_team.id, v_payload);
-
-  return jsonb_build_object(
-    'id', v_team.id,
-    'name', v_team.name,
-    'inviteCode', v_team.invite_code,
-    'payload', v_payload,
-    'revision', 0
-  );
-end;
-$$;
-
-create or replace function public.join_team(p_invite_code text)
-returns jsonb
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  v_user uuid := auth.uid();
-  v_team public.team_spaces%rowtype;
-  v_state public.team_state%rowtype;
-begin
-  if v_user is null then raise exception 'AUTH_REQUIRED' using errcode = '28000'; end if;
-  select * into v_team from public.team_spaces
-  where invite_code = upper(trim(coalesce(p_invite_code, '')));
-  if not found then raise exception 'INVITE_CODE_INVALID' using errcode = '22023'; end if;
-
-  insert into public.team_members(team_id, user_id, role)
-  values (v_team.id, v_user, 'member')
-  on conflict (team_id, user_id) do nothing;
-  select * into v_state from public.team_state where team_id = v_team.id;
-
-  return jsonb_build_object(
-    'id', v_team.id,
-    'name', v_team.name,
-    'inviteCode', v_team.invite_code,
-    'payload', v_state.payload,
-    'revision', v_state.revision
-  );
-end;
-$$;
-
-create or replace function public.get_team_snapshot(p_team_id uuid)
-returns jsonb
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  v_team public.team_spaces%rowtype;
-  v_state public.team_state%rowtype;
-begin
-  if auth.uid() is null or not public.is_team_member(p_team_id) then
-    raise exception 'TEAM_ACCESS_DENIED' using errcode = '42501';
-  end if;
-  select * into v_team from public.team_spaces where id = p_team_id;
-  select * into v_state from public.team_state where team_id = p_team_id;
-  if not found then raise exception 'TEAM_NOT_FOUND' using errcode = 'P0002'; end if;
-
-  return jsonb_build_object(
-    'id', v_team.id,
-    'name', v_team.name,
-    'inviteCode', v_team.invite_code,
-    'payload', v_state.payload,
-    'revision', v_state.revision,
-    'updatedAt', v_state.updated_at
-  );
-end;
-$$;
-
-create or replace function public.save_team_state(
-  p_team_id uuid,
-  p_payload jsonb,
-  p_expected_revision bigint
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  v_revision bigint;
-  v_updated_at timestamptz;
-begin
-  if auth.uid() is null or not public.is_team_member(p_team_id) then
-    raise exception 'TEAM_ACCESS_DENIED' using errcode = '42501';
-  end if;
-  if pg_column_size(coalesce(p_payload, '{}'::jsonb)) > 2000000 then
-    raise exception 'TEAM_STATE_TOO_LARGE' using errcode = '22023';
-  end if;
-
-  update public.team_state
-  set payload = coalesce(p_payload, '{}'::jsonb),
-      revision = revision + 1,
-      updated_at = now()
-  where team_id = p_team_id and revision = p_expected_revision
-  returning revision, updated_at into v_revision, v_updated_at;
-  if not found then
-    raise exception 'STATE_CONFLICT' using errcode = '40001';
-  end if;
-
-  return jsonb_build_object('revision', v_revision, 'updatedAt', v_updated_at);
-end;
-$$;
-
-revoke all on function public.create_team(text, jsonb) from public, anon;
-revoke all on function public.join_team(text) from public, anon;
-revoke all on function public.get_team_snapshot(uuid) from public, anon;
-revoke all on function public.save_team_state(uuid, jsonb, bigint) from public, anon;
-grant execute on function public.create_team(text, jsonb) to authenticated;
-grant execute on function public.join_team(text) to authenticated;
-grant execute on function public.get_team_snapshot(uuid) to authenticated;
-grant execute on function public.save_team_state(uuid, jsonb, bigint) to authenticated;
--- Convert an existing workspace to one fixed MICKEY FOOTBALL CLUB space.
--- Run after supabase/schema.sql. Safe to re-run.
--- Anonymous users can edit event data; personal payment fields and expenses
--- remain member-only and are preserved by the database.
-
+-- Single-club guest workspace (synced with supabase/single-club-guest-migration.sql)
 create table if not exists public.workspace_write_limits (
   user_id uuid primary key references auth.users(id) on delete cascade,
   window_started timestamptz not null default now(),
@@ -274,9 +134,10 @@ declare
   v_old_player jsonb;
   v_players jsonb;
   v_expenses jsonb;
+  v_votes jsonb;
+  v_vote jsonb;
   v_event_id text;
   v_player_name text;
-  v_old_name text;
   v_old_user_id text;
   v_incoming_user_id text;
 begin
@@ -309,19 +170,32 @@ begin
         v_player := jsonb_build_object('name', v_player #>> '{}');
       end if;
       v_player_name := v_player->>'name';
+      v_incoming_user_id := nullif(v_player->>'userId', '');
       v_old_player := null;
       if v_old_event is not null then
-        select value into v_old_player
-        from jsonb_array_elements(
-          case when jsonb_typeof(coalesce(v_old_event->'players', '[]'::jsonb)) = 'array'
-            then coalesce(v_old_event->'players', '[]'::jsonb) else '[]'::jsonb end
-        )
-        where coalesce(value->>'name', value #>> '{}') = v_player_name
-        limit 1;
+        -- Match by userId first so display-name changes preserve paid status.
+        if v_incoming_user_id is not null then
+          select value into v_old_player
+          from jsonb_array_elements(
+            case when jsonb_typeof(coalesce(v_old_event->'players', '[]'::jsonb)) = 'array'
+              then coalesce(v_old_event->'players', '[]'::jsonb) else '[]'::jsonb end
+          )
+          where value->>'userId' = v_incoming_user_id
+          limit 1;
+        end if;
+        if v_old_player is null then
+          select value into v_old_player
+          from jsonb_array_elements(
+            case when jsonb_typeof(coalesce(v_old_event->'players', '[]'::jsonb)) = 'array'
+              then coalesce(v_old_event->'players', '[]'::jsonb) else '[]'::jsonb end
+          )
+          where coalesce(value->>'name', value #>> '{}') = v_player_name
+            and (v_incoming_user_id is null or nullif(value->>'userId', '') is null or value->>'userId' = v_incoming_user_id)
+          limit 1;
+        end if;
       end if;
 
       if v_old_player is null then
-        v_incoming_user_id := v_player->>'userId';
         v_player := v_player - 'userId' - 'paid';
         if not p_guest and v_incoming_user_id = p_actor::text then
           v_player := v_player || jsonb_build_object('userId', p_actor, 'paid', false);
@@ -329,9 +203,7 @@ begin
           v_player := v_player || jsonb_build_object('paid', false);
         end if;
       else
-        v_old_name := v_old_player->>'name';
-        v_old_user_id := v_old_player->>'userId';
-        v_incoming_user_id := v_player->>'userId';
+        v_old_user_id := nullif(v_old_player->>'userId', '');
         if p_guest or (
           v_old_user_id is distinct from p_actor::text
           and not (
@@ -355,11 +227,77 @@ begin
       v_players := v_players || jsonb_build_array(v_player);
     end loop;
 
+    -- Prevent guests from deleting registered/paid members from an existing event.
+    if p_guest and v_old_event is not null then
+      for v_old_player in
+        select value
+        from jsonb_array_elements(
+          case when jsonb_typeof(coalesce(v_old_event->'players', '[]'::jsonb)) = 'array'
+            then coalesce(v_old_event->'players', '[]'::jsonb) else '[]'::jsonb end
+        )
+      loop
+        if jsonb_typeof(v_old_player) = 'object'
+          and (nullif(v_old_player->>'userId', '') is not null or coalesce((v_old_player->>'paid')::boolean, false))
+          and not exists (
+            select 1
+            from jsonb_array_elements(v_players) existing_p
+            where (nullif(v_old_player->>'userId', '') is not null and existing_p->>'userId' = v_old_player->>'userId')
+               or (nullif(v_old_player->>'userId', '') is null and existing_p->>'name' = v_old_player->>'name')
+          )
+        then
+          v_players := v_players || jsonb_build_array(v_old_player);
+        end if;
+      end loop;
+    end if;
+
     v_event := jsonb_set(v_event, '{players}', v_players, true);
+
     if p_guest then
       v_expenses := coalesce(v_old_event->'expenses', '[]'::jsonb);
       v_event := jsonb_set(v_event, '{expenses}', v_expenses, true);
+      if v_old_event is not null and v_old_event ? 'mvpVotes' then
+        v_event := jsonb_set(v_event, '{mvpVotes}', v_old_event->'mvpVotes', true);
+      else
+        v_event := v_event - 'mvpVotes';
+      end if;
+    else
+      -- Members may only create/update their own MVP vote; preserve other members' votes.
+      v_votes := '[]'::jsonb;
+      if v_old_event is not null and jsonb_typeof(v_old_event->'mvpVotes') = 'array' then
+        for v_vote in select value from jsonb_array_elements(v_old_event->'mvpVotes')
+        loop
+          if jsonb_typeof(v_vote) = 'object'
+            and nullif(v_vote->>'voterId', '') is not null
+            and v_vote->>'voterId' <> p_actor::text
+          then
+            v_votes := v_votes || jsonb_build_array(v_vote);
+          end if;
+        end loop;
+      end if;
+      if jsonb_typeof(v_event->'mvpVotes') = 'array' then
+        for v_vote in select value from jsonb_array_elements(v_event->'mvpVotes')
+        loop
+          if jsonb_typeof(v_vote) = 'object' then
+            if nullif(v_vote->>'voterId', '') = p_actor::text then
+              v_votes := v_votes || jsonb_build_array(v_vote);
+            elsif nullif(v_vote->>'voterId', '') is null
+              and v_old_event is not null
+              and jsonb_typeof(v_old_event->'mvpVotes') = 'array'
+              and exists (
+                select 1 from jsonb_array_elements(v_old_event->'mvpVotes') old_v
+                where old_v = v_vote
+              )
+            then
+              v_votes := v_votes || jsonb_build_array(v_vote);
+            end if;
+          end if;
+        end loop;
+      end if;
+      if jsonb_array_length(v_votes) > 0 or (v_event ? 'mvpVotes') then
+        v_event := jsonb_set(v_event, '{mvpVotes}', v_votes, true);
+      end if;
     end if;
+
     v_events := v_events || jsonb_build_array(v_event);
   end loop;
   return jsonb_set(coalesce(p_new_payload, '{}'::jsonb), '{events}', v_events, true);
@@ -464,34 +402,55 @@ declare
   v_guest boolean := coalesce(auth.jwt()->>'is_anonymous', 'false') = 'true';
 begin
   if v_user is null then raise exception 'AUTH_REQUIRED' using errcode = '28000'; end if;
-  perform pg_advisory_xact_lock(hashtext('mfc-single-club')::bigint);
 
+  -- Fast read path: avoid advisory locks and writes on routine 15-second polls.
   select * into v_team
   from public.team_spaces
   order by created_at, id
-  limit 1
-  for update;
+  limit 1;
 
-  if not found then
-    insert into public.team_spaces(name, owner_id)
-    values ('MICKEY FOOTBALL CLUB', v_user)
-    returning * into v_team;
-  else
-    update public.team_spaces
-    set name = 'MICKEY FOOTBALL CLUB'
-    where id = v_team.id
-    returning * into v_team;
+  if not found or v_team.name is distinct from 'MICKEY FOOTBALL CLUB' then
+    perform pg_advisory_xact_lock(hashtext('mfc-single-club')::bigint);
+
+    select * into v_team
+    from public.team_spaces
+    order by created_at, id
+    limit 1
+    for update;
+
+    if not found then
+      insert into public.team_spaces(name, owner_id)
+      values ('MICKEY FOOTBALL CLUB', v_user)
+      returning * into v_team;
+    elsif v_team.name is distinct from 'MICKEY FOOTBALL CLUB' then
+      update public.team_spaces
+      set name = 'MICKEY FOOTBALL CLUB'
+      where id = v_team.id
+      returning * into v_team;
+    end if;
   end if;
 
-  insert into public.team_members(team_id, user_id, role)
-  values (v_team.id, v_user, case when v_team.owner_id = v_user then 'owner' else 'member' end)
-  on conflict (team_id, user_id) do nothing;
-
-  insert into public.team_state(team_id, payload)
-  values (v_team.id, '{"events":[],"teamMembers":[]}'::jsonb)
-  on conflict (team_id) do nothing;
+  if not exists (
+    select 1 from public.team_members
+    where team_id = v_team.id and user_id = v_user
+  ) then
+    insert into public.team_members(team_id, user_id, role)
+    values (
+      v_team.id,
+      v_user,
+      case when not v_guest and v_team.owner_id = v_user then 'owner' else 'member' end
+    )
+    on conflict (team_id, user_id) do nothing;
+  end if;
 
   select * into v_state from public.team_state where team_id = v_team.id;
+  if not found then
+    insert into public.team_state(team_id, payload)
+    values (v_team.id, '{"events":[],"teamMembers":[]}'::jsonb)
+    on conflict (team_id) do nothing;
+    select * into v_state from public.team_state where team_id = v_team.id;
+  end if;
+
   select coalesce(
     jsonb_agg(jsonb_build_object('id', registered.id, 'name', registered.name)
       order by lower(registered.name), registered.id),
@@ -569,12 +528,12 @@ begin
     raise exception 'RATE_LIMIT' using errcode = 'P0001';
   end if;
 
-  select payload into v_old_payload
+  select payload, revision into v_old_payload, v_revision
   from public.team_state
   where team_id = p_team_id
   for update;
   if not found then raise exception 'TEAM_NOT_FOUND' using errcode = 'P0002'; end if;
-  if (select revision from public.team_state where team_id = p_team_id) <> p_expected_revision then
+  if v_revision <> p_expected_revision then
     raise exception 'STATE_CONFLICT' using errcode = '40001';
   end if;
   if v_guest and exists (
@@ -610,18 +569,191 @@ begin
 end;
 $$;
 
--- Anonymous Auth users receive the authenticated Postgres role. They are added
--- only to the fixed club through get_or_create_club, never through invitations.
-revoke all on function public.create_team(text, jsonb) from public, anon, authenticated;
-revoke all on function public.join_team(text) from public, anon, authenticated;
-revoke all on function public.get_team_snapshot(uuid) from public, anon, authenticated;
 revoke all on function public.redact_guest_payload(jsonb) from public, anon, authenticated;
 revoke all on function public.protect_member_fields(jsonb, jsonb, uuid, boolean) from public, anon, authenticated;
 revoke all on function public.get_or_create_club() from public, anon;
 revoke all on function public.save_team_state(uuid, jsonb, bigint) from public, anon;
-revoke select on public.team_spaces, public.team_members, public.team_state from authenticated, anon;
 grant execute on function public.get_or_create_club() to authenticated;
 grant execute on function public.save_team_state(uuid, jsonb, bigint) to authenticated;
 
--- Refresh PostgREST's RPC schema cache after the migration is applied.
+-- Automatic recoverable state backups (synced with supabase/state-backups.sql)
+create table if not exists public.team_state_backups (
+  backup_id uuid primary key default gen_random_uuid(),
+  workspace_key text not null default 'mfc-single-club',
+  team_id uuid not null,
+  revision bigint not null,
+  payload jsonb not null,
+  created_at timestamptz not null default now(),
+  actor_id uuid
+);
+
+create index if not exists team_state_backups_team_created_idx
+  on public.team_state_backups (team_id, created_at desc, backup_id desc);
+
+alter table public.team_state_backups enable row level security;
+revoke all on public.team_state_backups from public, anon, authenticated;
+
+create or replace function public.capture_team_state_backup()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_should_backup boolean;
+begin
+  if tg_op = 'DELETE' then
+    v_should_backup := true;
+  else
+    v_should_backup := old.payload is distinct from new.payload;
+  end if;
+
+  if v_should_backup then
+    insert into public.team_state_backups (
+      workspace_key, team_id, revision, payload, actor_id
+    ) values (
+      'mfc-single-club', old.team_id, old.revision, old.payload, auth.uid()
+    );
+
+    delete from public.team_state_backups b
+    where b.team_id = old.team_id
+      and b.backup_id in (
+        select backup_id
+        from public.team_state_backups
+        where team_id = old.team_id
+        order by created_at desc, backup_id desc
+        offset 100
+      );
+  end if;
+  if tg_op = 'DELETE' then return old; end if;
+  return new;
+end;
+$$;
+
+revoke all on function public.capture_team_state_backup() from public, anon, authenticated;
+drop trigger if exists capture_team_state_backup on public.team_state;
+create trigger capture_team_state_backup
+before update or delete on public.team_state
+for each row execute function public.capture_team_state_backup();
+
+create or replace function public.list_team_state_backups(p_team_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_backups jsonb;
+begin
+  if auth.uid() is null or coalesce(auth.jwt()->>'is_anonymous', 'false') = 'true' then
+    raise exception 'MEMBER_LOGIN_REQUIRED' using errcode = '42501';
+  end if;
+  if not public.is_team_member(p_team_id) then
+    raise exception 'TEAM_ACCESS_DENIED' using errcode = '42501';
+  end if;
+
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'id', backup_id,
+    'teamId', team_id,
+    'revision', revision,
+    'savedAt', created_at,
+    'eventCount', case
+      when jsonb_typeof(payload->'events') = 'array'
+        then jsonb_array_length(payload->'events')
+      else 0
+    end
+  ) order by created_at desc, backup_id desc), '[]'::jsonb)
+  into v_backups
+  from (
+    select backup_id, team_id, revision, created_at, payload
+    from public.team_state_backups
+    where workspace_key = 'mfc-single-club'
+      and team_id = p_team_id
+    order by created_at desc, backup_id desc
+    limit 100
+  ) recent;
+  return v_backups;
+end;
+$$;
+
+drop function if exists public.restore_team_state_backup(uuid, uuid);
+create or replace function public.restore_team_state_backup(
+  p_team_id uuid,
+  p_backup_id uuid,
+  p_expected_revision bigint default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_payload jsonb;
+  v_current_revision bigint;
+  v_revision bigint;
+  v_updated_at timestamptz;
+  v_window_started timestamptz;
+  v_write_count integer;
+begin
+  if auth.uid() is null or coalesce(auth.jwt()->>'is_anonymous', 'false') = 'true' then
+    raise exception 'MEMBER_LOGIN_REQUIRED' using errcode = '42501';
+  end if;
+  if not public.is_team_member(p_team_id) then
+    raise exception 'TEAM_ACCESS_DENIED' using errcode = '42501';
+  end if;
+
+  if to_regclass('public.workspace_write_limits') is not null then
+    insert into public.workspace_write_limits(user_id, window_started, write_count)
+    values (auth.uid(), now(), 1)
+    on conflict (user_id) do update
+    set window_started = case
+          when public.workspace_write_limits.window_started < now() - interval '1 minute'
+            then excluded.window_started
+          else public.workspace_write_limits.window_started
+        end,
+        write_count = case
+          when public.workspace_write_limits.window_started < now() - interval '1 minute'
+            then 1
+          else public.workspace_write_limits.write_count + 1
+        end
+    returning window_started, write_count into v_window_started, v_write_count;
+    if v_write_count > 60 then
+      raise exception 'RATE_LIMIT' using errcode = 'P0001';
+    end if;
+  end if;
+
+  select payload into v_payload
+  from public.team_state_backups
+  where backup_id = p_backup_id
+    and workspace_key = 'mfc-single-club'
+    and team_id = p_team_id;
+  if not found then
+    raise exception 'BACKUP_NOT_FOUND' using errcode = 'P0002';
+  end if;
+
+  select revision into v_current_revision
+  from public.team_state
+  where team_id = p_team_id
+  for update;
+  if found and p_expected_revision is not null and v_current_revision <> p_expected_revision then
+    raise exception 'STATE_CONFLICT' using errcode = '40001';
+  end if;
+
+  insert into public.team_state (team_id, payload, revision, updated_at)
+  values (p_team_id, v_payload, 1, now())
+  on conflict (team_id) do update
+    set payload = excluded.payload,
+        revision = public.team_state.revision + 1,
+        updated_at = now()
+  returning revision, updated_at into v_revision, v_updated_at;
+
+  return jsonb_build_object('revision', v_revision, 'updatedAt', v_updated_at);
+end;
+$$;
+
+revoke all on function public.list_team_state_backups(uuid) from public, anon;
+revoke all on function public.restore_team_state_backup(uuid, uuid, bigint) from public, anon;
+grant execute on function public.list_team_state_backups(uuid) to authenticated;
+grant execute on function public.restore_team_state_backup(uuid, uuid, bigint) to authenticated;
+
 notify pgrst, 'reload schema';

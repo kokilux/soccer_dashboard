@@ -101,9 +101,11 @@ begin
 end;
 $$;
 
+drop function if exists public.restore_team_state_backup(uuid, uuid);
 create or replace function public.restore_team_state_backup(
   p_team_id uuid,
-  p_backup_id uuid
+  p_backup_id uuid,
+  p_expected_revision bigint default null
 )
 returns jsonb
 language plpgsql
@@ -112,14 +114,37 @@ set search_path = public
 as $$
 declare
   v_payload jsonb;
+  v_current_revision bigint;
   v_revision bigint;
   v_updated_at timestamptz;
+  v_window_started timestamptz;
+  v_write_count integer;
 begin
   if auth.uid() is null or coalesce(auth.jwt()->>'is_anonymous', 'false') = 'true' then
     raise exception 'MEMBER_LOGIN_REQUIRED' using errcode = '42501';
   end if;
   if not public.is_team_member(p_team_id) then
     raise exception 'TEAM_ACCESS_DENIED' using errcode = '42501';
+  end if;
+
+  if to_regclass('public.workspace_write_limits') is not null then
+    insert into public.workspace_write_limits(user_id, window_started, write_count)
+    values (auth.uid(), now(), 1)
+    on conflict (user_id) do update
+    set window_started = case
+          when public.workspace_write_limits.window_started < now() - interval '1 minute'
+            then excluded.window_started
+          else public.workspace_write_limits.window_started
+        end,
+        write_count = case
+          when public.workspace_write_limits.window_started < now() - interval '1 minute'
+            then 1
+          else public.workspace_write_limits.write_count + 1
+        end
+    returning window_started, write_count into v_window_started, v_write_count;
+    if v_write_count > 60 then
+      raise exception 'RATE_LIMIT' using errcode = 'P0001';
+    end if;
   end if;
 
   select payload into v_payload
@@ -129,6 +154,14 @@ begin
     and team_id = p_team_id;
   if not found then
     raise exception 'BACKUP_NOT_FOUND' using errcode = 'P0002';
+  end if;
+
+  select revision into v_current_revision
+  from public.team_state
+  where team_id = p_team_id
+  for update;
+  if found and p_expected_revision is not null and v_current_revision <> p_expected_revision then
+    raise exception 'STATE_CONFLICT' using errcode = '40001';
   end if;
 
   insert into public.team_state (team_id, payload, revision, updated_at)
@@ -144,8 +177,8 @@ end;
 $$;
 
 revoke all on function public.list_team_state_backups(uuid) from public, anon;
-revoke all on function public.restore_team_state_backup(uuid, uuid) from public, anon;
+revoke all on function public.restore_team_state_backup(uuid, uuid, bigint) from public, anon;
 grant execute on function public.list_team_state_backups(uuid) to authenticated;
-grant execute on function public.restore_team_state_backup(uuid, uuid) to authenticated;
+grant execute on function public.restore_team_state_backup(uuid, uuid, bigint) to authenticated;
 
 notify pgrst, 'reload schema';

@@ -1,4 +1,8 @@
-const { geocodeVenue, rateAllowed } = require("./route-estimate");
+const {
+  geocodeVenue,
+  isCrossOriginRequest,
+  rateAllowed,
+} = require("../lib/geocode");
 
 async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
@@ -7,8 +11,12 @@ async function handler(req, res) {
     res.setHeader("Allow", "POST");
     return res.status(405).json({ error: "POSTで会場情報を送信してください。" });
   }
-  if (!rateAllowed(req))
+  if (isCrossOriginRequest(req)) {
+    return res.status(403).json({ error: "許可されていない送信元からのリクエストです。" });
+  }
+  if (!rateAllowed(req)) {
     return res.status(429).json({ error: "地図の検索が混み合っています。少し待って再度お試しください。" });
+  }
 
   const venues = Array.isArray(req.body?.venues) ? req.body.venues.slice(0, 9) : [];
   if (!venues.length)

@@ -4,10 +4,18 @@
   const sessionKey = "mfc_auth_session_v1";
   const teamKey = "mfc_active_team_v1";
   let session = readJson(sessionKey);
-  let teamId = localStorage.getItem(teamKey) || "";
+  let teamId = readItem(teamKey) || "";
   let team = null;
   let revision = 0;
   let refreshing = null;
+
+  function readItem(key) {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  }
 
   function readJson(key) {
     try {
@@ -32,9 +40,13 @@
 
   function saveSession(value) {
     session = value;
-    if (session?.access_token)
-      localStorage.setItem(sessionKey, JSON.stringify(session));
-    else localStorage.removeItem(sessionKey);
+    try {
+      if (session?.access_token)
+        localStorage.setItem(sessionKey, JSON.stringify(session));
+      else localStorage.removeItem(sessionKey);
+    } catch {
+      // Storage unavailable; keep session in memory only.
+    }
   }
 
   function authHeaders(token = "") {
@@ -130,7 +142,10 @@
     return value;
   }
 
-  async function requestPasswordReset(email, redirectTo = window.location.origin + window.location.pathname) {
+  async function requestPasswordReset(
+    email,
+    redirectTo = window.location.origin + window.location.pathname,
+  ) {
     const response = await fetch(`${baseUrl()}/auth/v1/recover`, {
       method: "POST",
       headers: authHeaders(),
@@ -139,31 +154,54 @@
     return readResponse(response);
   }
 
-  async function updateDisplayName(displayName) {
+  async function verifyRecoveryTokenHash(tokenHash) {
+    const value = await authRequest("verify", {
+      token_hash: String(tokenHash || "").trim(),
+      type: "recovery",
+    });
+    if (!value.access_token)
+      throw new Error(
+        "パスワード再設定リンクが無効または期限切れです。再設定メールをもう一度送信してください。",
+      );
+    return value;
+  }
+
+  async function updateDisplayName(displayName, retry = true) {
     if (!session?.access_token) throw new Error("メンバーログインが必要です。");
     const response = await fetch(`${baseUrl()}/auth/v1/user`, {
       method: "PUT",
       headers: authHeaders(session.access_token),
       body: JSON.stringify({ data: { full_name: displayName.trim() } }),
     });
+    if (response.status === 401 && retry) {
+      await refreshSession();
+      return updateDisplayName(displayName, false);
+    }
     const user = await readResponse(response);
     saveSession({ ...session, user: user.user || user });
     return user.user || user;
   }
 
-  async function listStateBackups(teamId) {
-    return rpc("list_team_state_backups", { p_team_id: teamId });
+  async function listStateBackups(activeTeamId) {
+    return rpc("list_team_state_backups", { p_team_id: activeTeamId });
   }
 
-  async function restoreStateBackup(teamId, backupId) {
-    return rpc("restore_team_state_backup", {
-      p_team_id: teamId,
+  async function restoreStateBackup(activeTeamId, backupId, expectedRevision) {
+    const body = {
+      p_team_id: activeTeamId,
       p_backup_id: backupId,
-    });
+    };
+    if (expectedRevision !== undefined && expectedRevision !== null) {
+      body.p_expected_revision = expectedRevision;
+    }
+    return rpc("restore_team_state_backup", body);
   }
 
   async function updatePassword(password, accessToken = session?.access_token) {
-    if (!accessToken) throw new Error("パスワード再設定リンクが無効です。再設定メールをもう一度送信してください。");
+    if (!accessToken)
+      throw new Error(
+        "パスワード再設定リンクが無効です。再設定メールをもう一度送信してください。",
+      );
     const response = await fetch(`${baseUrl()}/auth/v1/user`, {
       method: "PUT",
       headers: authHeaders(accessToken),
@@ -197,12 +235,16 @@
           headers: authHeaders(session.access_token),
         });
       }
+    } catch {
+      // Clear local session even if the logout request fails.
     } finally {
       saveSession(null);
       team = null;
       teamId = "";
       revision = 0;
-      localStorage.removeItem(teamKey);
+      try {
+        localStorage.removeItem(teamKey);
+      } catch {}
     }
   }
 
@@ -219,7 +261,9 @@
     team = value;
     teamId = value.id;
     revision = Number(value.revision) || 0;
-    localStorage.setItem(teamKey, teamId);
+    try {
+      localStorage.setItem(teamKey, teamId);
+    } catch {}
     return value;
   }
 
@@ -246,6 +290,7 @@
     signUp,
     signIn,
     requestPasswordReset,
+    verifyRecoveryTokenHash,
     updatePassword,
     updateDisplayName,
     listStateBackups,
