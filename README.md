@@ -4,32 +4,36 @@
 
 ## 起動方法
 
-Node.js 20以降とnpmが必要です。リンク取り込みAPIも含めてローカル実行する場合：
+Node.js 20以降とnpmが必要です。リンク取り込みAPIや会場位置検索APIも含めてローカル実行する場合：
 
 ```sh
 npm install
-npx vercel dev --listen 0.0.0.0:3000
+npm run dev
 ```
 
-ブラウザで `http://localhost:3000` を開きます。静的ファイルだけなら `python3 -m http.server 8000` でも起動できますが、その場合 `/api/import-preview` は動作しません。
+ブラウザで `http://localhost:3000` を開きます。静的ファイルだけなら `python3 -m http.server 8000` でも起動できますが、その場合 `/api/import-preview` と `/api/venue-geocode` は動作しません。
+
+### ローカル開発時のデータベース安全策
+
+`localhost` / `127.0.0.1` で開いた場合、`supabase-config.js` は誤って本番データベースへ書き込まないよう自動的に `localStorage` モードへ切り替わります。ローカルから共有データベースへ接続して検証したい場合は、URL末尾に `?shared=1` を付けるか、ブラウザコンソールで `localStorage.setItem("mfc_use_prod_supabase", "1")` を設定してください。別プロジェクトを使う場合は `supabase-config.example.js` を参考に `supabase-config.js` を設定します。
 
 ## 複数メンバーで共有する
 
-共有モードはSupabase AuthとPostgreSQLを使い、固定の `MICKEY FOOTBALL CLUB` 1チームだけを表示します。チーム選択・作成・招待コードはありません。接続情報なしで動かす開発時は端末内保存です。管理者は次を一度だけ設定してください。
+共有モードはSupabase AuthとPostgreSQLを使い、固定の `MICKEY FOOTBALL CLUB` 1チームだけを表示します。チーム選択・作成・招待コードはありません。管理者は次を一度だけ設定してください。
 
-1. SupabaseでSQL Editorを開き、`supabase/schema.sql` を実行します。既に旧スキーマを実行済みなら、代わりに `supabase/single-club-guest-migration.sql` を実行します。
+1. SupabaseでSQL Editorを開き、`supabase/schema.sql` を実行します（単一クラブ・ゲスト共有・自動バックアップをすべて含み、再実行可能です）。既に旧スキーマを実行済みのプロジェクトを更新する場合は、`supabase/single-club-guest-migration.sql` と `supabase/state-backups.sql` を順に実行してください。
 2. Supabaseの **Authentication → Sign In / Providers → Anonymous Sign-ins** を有効にします（ゲスト用）。
-3. `supabase-config.js` の `url` と `anonKey` にProject URLとPublishable/anon keyを設定します。**service_role/secret keyは設定しないでください。**
+3. `supabase-config.example.js` を参考に `supabase-config.js` の `url` と `anonKey` にProject URLとPublishable/anon keyを設定します。**service_role/secret keyは設定しないでください。**
 4. Vercelへデプロイします。アプリを開くとゲストとして自動接続し、イベントは全員に共有されます。メンバー機能にはメールアカウントでログインします。
 5. パスワード再設定メールを利用する場合は、Supabaseの **Authentication → URL Configuration → Redirect URLs** にアプリのURL（本番URLと必要なPreview URL）を登録してください。ログイン画面の「パスワードを忘れた方」から再設定メールを送り、メール内リンク先で新しいパスワードを設定できます。
 
 「`get_or_create_club` が schema cache にない」と表示された場合、共有先プロジェクトで移行SQLが未適用、またはPostgRESTのキャッシュ更新待ちです。SQL Editorで `supabase/single-club-guest-migration.sql` を実行してください。末尾の通知でRPCスキーマキャッシュを更新します。その後アプリの「設定後にもう一度接続」を押します。
 
-ゲストもイベントの閲覧・作成・編集・参加登録を行えます。複数人追加の候補にはSupabaseにメンバー登録したアカウントだけを表示し、過去の参加者名や手入力名は候補に混ぜません。支払い情報・経費はゲスト用RPCから除外され、データベース側でもゲストによる変更を拒否します。メンバーは自分のログインIDに紐づいた参加者の支払いだけ更新できます。共有データは15秒ごとに同期し、revision競合では古い状態の上書きを拒否します。SQLのRLSとRPC権限でデータアクセスを制御します。
+ゲストもイベントの閲覧・作成・編集・参加登録を行えます。複数人追加の候補にはSupabaseにメンバー登録したアカウントだけを表示し、過去の参加者名や手入力名は候補に混ぜません。支払い情報・経費・メンバー登録済み参加者の削除・MVP投票はゲスト操作から保護され、データベース側でもゲストによる変更を拒否します。メンバーは自分のログインIDに紐づいた参加者の支払いと自分のMVP投票だけ更新でき、表示名変更時も支払い状態とチーム記録を引き継ぎます。共有データは15秒ごとに同期し、revision競合では最新データを再取得して古い状態の上書きを拒否します。SQLのRLSとRPC権限でデータアクセスを制御します。
 
 ### 表示名とバックアップ復元
 
-メンバーは画面右上のアカウントボタンから、自分の表示名を変更できます。データのバックアップ画面では、共有データの更新・削除前に自動保存した過去状態（チームごとに最新100件）を選んで復元できます。復元前の状態も新しいバックアップとして残します。既存の共有プロジェクトには `supabase/state-backups.sql` の移行を適用してください。このバックアップは同じSupabaseデータベース内の誤操作対策です。プロジェクトやデータベース自体の削除・破損には使えないため、Supabaseの自動バックアップ／PITRも別途有効化してください。
+メンバーは画面右上のアカウントボタンから、自分の表示名を変更できます。データのバックアップ画面では、共有データの更新・削除前に自動保存した過去状態（チームごとに最新100件）を選んで復元できます。復元前の状態も新しいバックアップとして残します。新規セットアップでは `supabase/schema.sql` に含まれています。既存の共有プロジェクトには `supabase/state-backups.sql` の移行を適用してください。このバックアップは同じSupabaseデータベース内の誤操作対策です。プロジェクトやデータベース自体の削除・破損には使えないため、Supabaseの自動バックアップ／PITRも別途有効化してください。
 
 ## テスト
 
@@ -38,18 +42,18 @@ npm run check
 npm test
 ```
 
-`npm run check` はアプリとAPIのJavaScript構文を検査し、`npm test` はNode.js標準テストランナーでAPIの入力・パース、jsdomによるUI操作、共有ストアの認証・revision保存を確認します。GitHub ActionsでもPull Requestとmainへのpush時に両方を実行します。
+`npm run check` はアプリ・設定・API・テストのJavaScript構文を検査し、`npm test` はNode.js標準テストランナーでAPIの入力・パース・セキュリティ検証、SQLスキーマ整合性、jsdomによるUI操作、共有ストアの認証・トークン更新・revision保存を確認します。GitHub ActionsでもPull Requestとmainへのpush時に両方を実行します。
 
 ## MVPでできること
 
 - イベント作成（練習会・大会・交流会）、参加費、最少／最大人数、会場・日時、募集状況の管理。イベント画面から練習会・大会を個別にすばやく作成
 - 大会概要として何人制・試合形式・賞品（優勝／ミニゲーム等）・スパイク可否を記録。既存メモに書かれた形式・スパイク情報も可能な範囲で自動移行
-- 参加者の登録・取消、キャンセル待ち登録。参加キャンセル時は待ち順1位を自動繰り上げ
+- 参加者の登録・取消、キャンセル待ち登録。参加キャンセル時は定員に空きがあれば待ち順1位を自動繰り上げ
 - メンバーはログインして自分の支払いだけ更新（端末内モードは従来どおり管理可能）
 - 試合結果の記録（大会内の複数試合に対応。各試合のスコア、得点者、任意のアシスト者を記録）
 - チーム記録ページで得点・アシストランキング、過去イベントの参加回数・参加率・連続参加、大会ごとの試合結果まとめを確認
-- 大会ごとにメンバー1人1票のMVP投票（投票後の変更も可能）
-- 経費と立替者の記録、参加者ごとの均等割り・支払い済み管理
+- 大会ごとにメンバー1人1票のMVP投票（共有モードではログイン中のメンバー本人のみ投票・変更可能）
+- 経費と立替者の記録・削除、参加者ごとの均等割り・支払い済み管理
 - 月表示カレンダーで開催日ごとのイベントを確認・追加
 - 開催日を過ぎた大会はダッシュボードから過去の大会ページへ自動で振り分け、参加者・結果・メモなどの記録を保持
 - 登録済みの全大会を会場マップに表示（参加の有無・開催前後を問わず対象）。会場位置はPhotonで検索し、座標を共有イベントデータへ保存。地図タイルはOpenStreetMapを使用
@@ -63,7 +67,7 @@ npm test
 
 ## MVPの前提・制限
 
-- `supabase-config.js` が空の場合は端末内の `localStorage` 保存です。共有モードではイベント等をSupabaseへ保存し、ログインまたは匿名ゲストのセッションと固定チームIDをブラウザに保持します。
+- `localhost` でのローカル開発時、または `supabase-config.js` が空の場合は端末内の `localStorage` 保存です。共有モードではイベント等をSupabaseへ保存し、ログインまたは匿名ゲストのセッションと固定チームIDをブラウザに保持します。
 - 端末内モードはご指定のFチャンネル大会のサンプル情報を表示します。共有モードはデータベースのイベントを表示し、初回は空の共有カレンダーから開始します。
 - URL取り込みの対応元はLaBOLA／Fチャンネルの個別大会詳細ページのみです。検索一覧、その他のドメイン、ログイン必須ページは対象外です。
 - 自動取得は各サイトの利用条件を確認した上で利用してください。
@@ -73,4 +77,4 @@ npm test
 
 ## 技術
 
-HTML / CSS / Vanilla JavaScript。URL取り込みAPIはVercel Node.js Function、HTML解析にCheerioを使用。
+HTML / CSS / Vanilla JavaScript。URL取り込みAPI（`/api/import-preview`）および会場ジオコーディングAPI（`/api/venue-geocode`）はVercel Node.js Function、HTML解析にCheerioを使用。共有データと認証はSupabase Auth / PostgreSQL RPCを使用。

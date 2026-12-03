@@ -1,7 +1,7 @@
 -- Convert an existing workspace to one fixed MICKEY FOOTBALL CLUB space.
 -- Run after supabase/schema.sql. Safe to re-run.
--- Anonymous users can edit event data; personal payment fields and expenses
--- remain member-only and are preserved by the database.
+-- Anonymous users can edit event data; personal payment fields, expenses,
+-- protected member registrations, and member MVP votes are enforced by the database.
 
 create table if not exists public.workspace_write_limits (
   user_id uuid primary key references auth.users(id) on delete cascade,
@@ -72,9 +72,10 @@ declare
   v_old_player jsonb;
   v_players jsonb;
   v_expenses jsonb;
+  v_votes jsonb;
+  v_vote jsonb;
   v_event_id text;
   v_player_name text;
-  v_old_name text;
   v_old_user_id text;
   v_incoming_user_id text;
 begin
@@ -107,19 +108,32 @@ begin
         v_player := jsonb_build_object('name', v_player #>> '{}');
       end if;
       v_player_name := v_player->>'name';
+      v_incoming_user_id := nullif(v_player->>'userId', '');
       v_old_player := null;
       if v_old_event is not null then
-        select value into v_old_player
-        from jsonb_array_elements(
-          case when jsonb_typeof(coalesce(v_old_event->'players', '[]'::jsonb)) = 'array'
-            then coalesce(v_old_event->'players', '[]'::jsonb) else '[]'::jsonb end
-        )
-        where coalesce(value->>'name', value #>> '{}') = v_player_name
-        limit 1;
+        -- Match by userId first so display-name changes preserve paid status.
+        if v_incoming_user_id is not null then
+          select value into v_old_player
+          from jsonb_array_elements(
+            case when jsonb_typeof(coalesce(v_old_event->'players', '[]'::jsonb)) = 'array'
+              then coalesce(v_old_event->'players', '[]'::jsonb) else '[]'::jsonb end
+          )
+          where value->>'userId' = v_incoming_user_id
+          limit 1;
+        end if;
+        if v_old_player is null then
+          select value into v_old_player
+          from jsonb_array_elements(
+            case when jsonb_typeof(coalesce(v_old_event->'players', '[]'::jsonb)) = 'array'
+              then coalesce(v_old_event->'players', '[]'::jsonb) else '[]'::jsonb end
+          )
+          where coalesce(value->>'name', value #>> '{}') = v_player_name
+            and (v_incoming_user_id is null or nullif(value->>'userId', '') is null or value->>'userId' = v_incoming_user_id)
+          limit 1;
+        end if;
       end if;
 
       if v_old_player is null then
-        v_incoming_user_id := v_player->>'userId';
         v_player := v_player - 'userId' - 'paid';
         if not p_guest and v_incoming_user_id = p_actor::text then
           v_player := v_player || jsonb_build_object('userId', p_actor, 'paid', false);
@@ -127,9 +141,7 @@ begin
           v_player := v_player || jsonb_build_object('paid', false);
         end if;
       else
-        v_old_name := v_old_player->>'name';
-        v_old_user_id := v_old_player->>'userId';
-        v_incoming_user_id := v_player->>'userId';
+        v_old_user_id := nullif(v_old_player->>'userId', '');
         if p_guest or (
           v_old_user_id is distinct from p_actor::text
           and not (
@@ -153,11 +165,77 @@ begin
       v_players := v_players || jsonb_build_array(v_player);
     end loop;
 
+    -- Prevent guests from deleting registered/paid members from an existing event.
+    if p_guest and v_old_event is not null then
+      for v_old_player in
+        select value
+        from jsonb_array_elements(
+          case when jsonb_typeof(coalesce(v_old_event->'players', '[]'::jsonb)) = 'array'
+            then coalesce(v_old_event->'players', '[]'::jsonb) else '[]'::jsonb end
+        )
+      loop
+        if jsonb_typeof(v_old_player) = 'object'
+          and (nullif(v_old_player->>'userId', '') is not null or coalesce((v_old_player->>'paid')::boolean, false))
+          and not exists (
+            select 1
+            from jsonb_array_elements(v_players) existing_p
+            where (nullif(v_old_player->>'userId', '') is not null and existing_p->>'userId' = v_old_player->>'userId')
+               or (nullif(v_old_player->>'userId', '') is null and existing_p->>'name' = v_old_player->>'name')
+          )
+        then
+          v_players := v_players || jsonb_build_array(v_old_player);
+        end if;
+      end loop;
+    end if;
+
     v_event := jsonb_set(v_event, '{players}', v_players, true);
+
     if p_guest then
       v_expenses := coalesce(v_old_event->'expenses', '[]'::jsonb);
       v_event := jsonb_set(v_event, '{expenses}', v_expenses, true);
+      if v_old_event is not null and v_old_event ? 'mvpVotes' then
+        v_event := jsonb_set(v_event, '{mvpVotes}', v_old_event->'mvpVotes', true);
+      else
+        v_event := v_event - 'mvpVotes';
+      end if;
+    else
+      -- Members may only create/update their own MVP vote; preserve other members' votes.
+      v_votes := '[]'::jsonb;
+      if v_old_event is not null and jsonb_typeof(v_old_event->'mvpVotes') = 'array' then
+        for v_vote in select value from jsonb_array_elements(v_old_event->'mvpVotes')
+        loop
+          if jsonb_typeof(v_vote) = 'object'
+            and nullif(v_vote->>'voterId', '') is not null
+            and v_vote->>'voterId' <> p_actor::text
+          then
+            v_votes := v_votes || jsonb_build_array(v_vote);
+          end if;
+        end loop;
+      end if;
+      if jsonb_typeof(v_event->'mvpVotes') = 'array' then
+        for v_vote in select value from jsonb_array_elements(v_event->'mvpVotes')
+        loop
+          if jsonb_typeof(v_vote) = 'object' then
+            if nullif(v_vote->>'voterId', '') = p_actor::text then
+              v_votes := v_votes || jsonb_build_array(v_vote);
+            elsif nullif(v_vote->>'voterId', '') is null
+              and v_old_event is not null
+              and jsonb_typeof(v_old_event->'mvpVotes') = 'array'
+              and exists (
+                select 1 from jsonb_array_elements(v_old_event->'mvpVotes') old_v
+                where old_v = v_vote
+              )
+            then
+              v_votes := v_votes || jsonb_build_array(v_vote);
+            end if;
+          end if;
+        end loop;
+      end if;
+      if jsonb_array_length(v_votes) > 0 or (v_event ? 'mvpVotes') then
+        v_event := jsonb_set(v_event, '{mvpVotes}', v_votes, true);
+      end if;
     end if;
+
     v_events := v_events || jsonb_build_array(v_event);
   end loop;
   return jsonb_set(coalesce(p_new_payload, '{}'::jsonb), '{events}', v_events, true);
@@ -262,34 +340,55 @@ declare
   v_guest boolean := coalesce(auth.jwt()->>'is_anonymous', 'false') = 'true';
 begin
   if v_user is null then raise exception 'AUTH_REQUIRED' using errcode = '28000'; end if;
-  perform pg_advisory_xact_lock(hashtext('mfc-single-club')::bigint);
 
+  -- Fast read path: avoid advisory locks and writes on routine 15-second polls.
   select * into v_team
   from public.team_spaces
   order by created_at, id
-  limit 1
-  for update;
+  limit 1;
 
-  if not found then
-    insert into public.team_spaces(name, owner_id)
-    values ('MICKEY FOOTBALL CLUB', v_user)
-    returning * into v_team;
-  else
-    update public.team_spaces
-    set name = 'MICKEY FOOTBALL CLUB'
-    where id = v_team.id
-    returning * into v_team;
+  if not found or v_team.name is distinct from 'MICKEY FOOTBALL CLUB' then
+    perform pg_advisory_xact_lock(hashtext('mfc-single-club')::bigint);
+
+    select * into v_team
+    from public.team_spaces
+    order by created_at, id
+    limit 1
+    for update;
+
+    if not found then
+      insert into public.team_spaces(name, owner_id)
+      values ('MICKEY FOOTBALL CLUB', v_user)
+      returning * into v_team;
+    elsif v_team.name is distinct from 'MICKEY FOOTBALL CLUB' then
+      update public.team_spaces
+      set name = 'MICKEY FOOTBALL CLUB'
+      where id = v_team.id
+      returning * into v_team;
+    end if;
   end if;
 
-  insert into public.team_members(team_id, user_id, role)
-  values (v_team.id, v_user, case when v_team.owner_id = v_user then 'owner' else 'member' end)
-  on conflict (team_id, user_id) do nothing;
-
-  insert into public.team_state(team_id, payload)
-  values (v_team.id, '{"events":[],"teamMembers":[]}'::jsonb)
-  on conflict (team_id) do nothing;
+  if not exists (
+    select 1 from public.team_members
+    where team_id = v_team.id and user_id = v_user
+  ) then
+    insert into public.team_members(team_id, user_id, role)
+    values (
+      v_team.id,
+      v_user,
+      case when not v_guest and v_team.owner_id = v_user then 'owner' else 'member' end
+    )
+    on conflict (team_id, user_id) do nothing;
+  end if;
 
   select * into v_state from public.team_state where team_id = v_team.id;
+  if not found then
+    insert into public.team_state(team_id, payload)
+    values (v_team.id, '{"events":[],"teamMembers":[]}'::jsonb)
+    on conflict (team_id) do nothing;
+    select * into v_state from public.team_state where team_id = v_team.id;
+  end if;
+
   select coalesce(
     jsonb_agg(jsonb_build_object('id', registered.id, 'name', registered.name)
       order by lower(registered.name), registered.id),
@@ -367,12 +466,12 @@ begin
     raise exception 'RATE_LIMIT' using errcode = 'P0001';
   end if;
 
-  select payload into v_old_payload
+  select payload, revision into v_old_payload, v_revision
   from public.team_state
   where team_id = p_team_id
   for update;
   if not found then raise exception 'TEAM_NOT_FOUND' using errcode = 'P0002'; end if;
-  if (select revision from public.team_state where team_id = p_team_id) <> p_expected_revision then
+  if v_revision <> p_expected_revision then
     raise exception 'STATE_CONFLICT' using errcode = '40001';
   end if;
   if v_guest and exists (

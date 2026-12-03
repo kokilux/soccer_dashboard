@@ -332,3 +332,139 @@ test("cannot update a password without an access token", async () => {
   );
   dom.window.close();
 });
+
+test("refreshes expired JWT on 401 for both RPC and updateDisplayName, deduplicating concurrent refreshes", async () => {
+  let refreshCount = 0;
+  let displayNameAttempts = 0;
+  let rpcAttempts = 0;
+  const dom = boot(async (url, options = {}) => {
+    const target = String(url);
+    if (target.includes("/auth/v1/token?grant_type=password")) {
+      return jsonResponse({
+        access_token: "expired-jwt",
+        refresh_token: "refresh-1",
+        user: { id: "user-1", email: "member@example.com" },
+      });
+    }
+    if (target.includes("/auth/v1/token?grant_type=refresh_token")) {
+      refreshCount += 1;
+      return jsonResponse({
+        access_token: "fresh-jwt",
+        refresh_token: "refresh-2",
+        user: { id: "user-1", email: "member@example.com" },
+      });
+    }
+    if (target.endsWith("/rpc/get_or_create_club")) {
+      rpcAttempts += 1;
+      if (options.headers.Authorization === "Bearer expired-jwt") {
+        return jsonResponse({ message: "JWT expired" }, 401);
+      }
+      return jsonResponse({
+        id: "club-1",
+        name: "MICKEY FOOTBALL CLUB",
+        payload: { events: [] },
+        revision: 3,
+      });
+    }
+    if (target.endsWith("/auth/v1/user")) {
+      displayNameAttempts += 1;
+      if (options.headers.Authorization === "Bearer expired-jwt") {
+        return jsonResponse({ message: "JWT expired" }, 401);
+      }
+      return jsonResponse({
+        id: "user-1",
+        email: "member@example.com",
+        user_metadata: { full_name: "Refreshed Name" },
+      });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  const shared = dom.window.MFCShared;
+  await shared.signIn("member@example.com", "password123");
+  const [club, user] = await Promise.all([
+    shared.ensureClub(),
+    shared.updateDisplayName("Refreshed Name"),
+  ]);
+  assert.equal(refreshCount, 1);
+  assert.equal(rpcAttempts, 2);
+  assert.equal(displayNameAttempts, 2);
+  assert.equal(club.id, "club-1");
+  assert.equal(user.user_metadata.full_name, "Refreshed Name");
+  assert.equal(shared.getSession().access_token, "fresh-jwt");
+  dom.window.close();
+});
+
+test("clears local session on signOut even when logout fetch fails, and verifies token_hash recovery", async () => {
+  const calls = [];
+  const dom = boot(async (url, options = {}) => {
+    const target = String(url);
+    calls.push({ target, options });
+    if (target.includes("/auth/v1/token?grant_type=password")) {
+      return jsonResponse({
+        access_token: "member-jwt",
+        refresh_token: "refresh-token",
+        user: { id: "user-1", email: "member@example.com" },
+      });
+    }
+    if (target.endsWith("/auth/v1/logout")) {
+      throw new Error("Network down");
+    }
+    if (target.endsWith("/auth/v1/verify")) {
+      return jsonResponse({ access_token: "pkce-recovery-jwt" });
+    }
+    if (target.endsWith("/rpc/restore_team_state_backup")) {
+      return jsonResponse({ revision: 9 });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  const shared = dom.window.MFCShared;
+  await shared.signIn("member@example.com", "password123");
+  await shared.restoreStateBackup("team-1", "backup-2", 8);
+  const restoreCall = calls.find((c) =>
+    c.target.endsWith("/rpc/restore_team_state_backup"),
+  );
+  assert.deepEqual(JSON.parse(restoreCall.options.body), {
+    p_team_id: "team-1",
+    p_backup_id: "backup-2",
+    p_expected_revision: 8,
+  });
+
+  await shared.signOut();
+  assert.equal(shared.getSession(), null);
+  assert.equal(dom.window.localStorage.getItem("mfc_auth_session_v1"), null);
+
+  const verified = await shared.verifyRecoveryTokenHash("hash-123");
+  assert.equal(verified.access_token, "pkce-recovery-jwt");
+  dom.window.close();
+});
+
+test("supabase-config disables production DB on localhost by default unless opted in", () => {
+  const configSource = fs.readFileSync(
+    path.join(__dirname, "..", "supabase-config.js"),
+    "utf8",
+  );
+  const localDom = new JSDOM("<!doctype html><html><body></body></html>", {
+    url: "http://localhost:3000/",
+    runScripts: "outside-only",
+  });
+  localDom.window.eval(configSource);
+  assert.equal(localDom.window.MFC_SUPABASE_CONFIG.url, "");
+  assert.equal(localDom.window.MFC_SUPABASE_CONFIG.anonKey, "");
+  localDom.window.close();
+
+  const optInDom = new JSDOM("<!doctype html><html><body></body></html>", {
+    url: "http://localhost:3000/?shared=1",
+    runScripts: "outside-only",
+  });
+  optInDom.window.eval(configSource);
+  assert.match(optInDom.window.MFC_SUPABASE_CONFIG.url, /^https:\/\//);
+  optInDom.window.close();
+
+  const prodDom = new JSDOM("<!doctype html><html><body></body></html>", {
+    url: "https://playbook.vercel.app/",
+    runScripts: "outside-only",
+  });
+  prodDom.window.eval(configSource);
+  assert.match(prodDom.window.MFC_SUPABASE_CONFIG.url, /^https:\/\//);
+  prodDom.window.close();
+});

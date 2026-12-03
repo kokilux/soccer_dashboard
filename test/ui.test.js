@@ -1929,3 +1929,477 @@ test("login errors explain incorrect credentials, unconfirmed email, and rate li
   assert.match(document.querySelector("#sharedGateMessage").textContent, /少し待ってから/);
   dom.window.close();
 });
+
+test("search inputs preserve DOM identity while filtering so Japanese IME composition is not interrupted", () => {
+  const futureDate = new Date(Date.now() + 10 * 86400000).toISOString();
+  const dom = boot({
+    events: [
+      {
+        id: "ime-1",
+        title: "川崎フットサル練習",
+        type: "練習会",
+        date: futureDate,
+        venue: "フロンタウン生田",
+        capacity: 12,
+        min: 4,
+        fee: 0,
+        feeUnit: "人",
+        players: [],
+        waitlist: [],
+        expenses: [],
+      },
+      {
+        id: "ime-2",
+        title: "横浜ソサイチ大会",
+        type: "大会",
+        date: futureDate,
+        venue: "あおば",
+        capacity: 12,
+        min: 8,
+        fee: 0,
+        feeUnit: "人",
+        players: [],
+        waitlist: [],
+        expenses: [],
+      },
+    ],
+  });
+  const document = dom.window.document;
+  const searchInput = document.querySelector("#eventSearch");
+  searchInput.value = "川崎";
+  searchInput.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  assert.strictEqual(document.querySelector("#eventSearch"), searchInput);
+  assert.match(document.querySelector("#dashboardEventsList").textContent, /川崎フットサル練習/);
+  assert.doesNotMatch(document.querySelector("#dashboardEventsList").textContent, /横浜ソサイチ大会/);
+  dom.window.close();
+});
+
+test("adding and deleting expenses refreshes dashboard, settlement, and detail without blank payers", () => {
+  const futureDate = new Date(Date.now() + 10 * 86400000).toISOString();
+  const dom = boot({
+    currentUser: "",
+    events: [
+      {
+        id: "exp-1",
+        title: "経費テスト練習",
+        type: "練習会",
+        date: futureDate,
+        venue: "会場",
+        capacity: 10,
+        min: 2,
+        fee: 0,
+        feeUnit: "人",
+        players: [{ name: "佐藤", paid: false }],
+        waitlist: [],
+        expenses: [],
+      },
+    ],
+  });
+  const document = dom.window.document;
+  document.querySelector("#dashboardEvents [data-open='exp-1']").click();
+  document.querySelector("#modalRoot [data-action='expense']").click();
+  const payerOptions = [...document.querySelectorAll("#expensePayer option")].map((o) => o.value);
+  assert.ok(payerOptions.every((value) => value.trim().length > 0));
+  document.querySelector("#expenseLabel").value = "コート代";
+  document.querySelector("#expenseAmount").value = "12000";
+  document.querySelector("#saveExpense").click();
+  assert.match(document.querySelector("#modalRoot").textContent, /コート代/);
+  assert.match(document.querySelector("#view-dashboard").textContent, /85,000/);
+
+  document.querySelector("#modalRoot [data-action='remove-expense']").click();
+  assert.doesNotMatch(document.querySelector("#modalRoot").textContent, /コート代/);
+  assert.match(document.querySelector("#view-dashboard").textContent, /73,000/);
+  dom.window.close();
+});
+
+test("remove-player updates background views and does not auto-promote when still at capacity", () => {
+  const futureDate = new Date(Date.now() + 10 * 86400000).toISOString();
+  const dom = boot({
+    events: [
+      {
+        id: "cap-1",
+        title: "定員確認練習",
+        type: "練習会",
+        date: futureDate,
+        venue: "会場",
+        capacity: 2,
+        min: 1,
+        fee: 1000,
+        feeUnit: "人",
+        players: [
+          { name: "A", paid: false },
+          { name: "B", paid: false },
+          { name: "C", paid: false },
+        ],
+        waitlist: [{ name: "D", paid: false }],
+        expenses: [],
+      },
+    ],
+  });
+  const document = dom.window.document;
+  document.querySelector("#dashboardEvents [data-open='cap-1']").click();
+  document.querySelector("#modalRoot [data-action='remove-player'][data-index='2']").click();
+  const saved = JSON.parse(dom.window.localStorage.getItem("playbook_mvp_v1"));
+  const event = saved.events.find((item) => item.id === "cap-1");
+  assert.deepEqual(event.players.map((p) => p.name), ["A", "B"]);
+  assert.deepEqual(event.waitlist.map((p) => p.name), ["D"]);
+  assert.match(document.querySelector("#dashboardEvents [data-open='cap-1']").textContent, /2 \/ 2人/);
+  dom.window.close();
+});
+
+test("editing an event preserves the save label on type change and clears stale sourceSnapshot on URL change", () => {
+  const futureDate = new Date(Date.now() + 10 * 86400000).toISOString();
+  const dom = boot({
+    events: [
+      {
+        id: "edit-1",
+        title: "編集対象大会",
+        type: "大会",
+        date: futureDate,
+        venue: "会場A",
+        capacity: 12,
+        min: 8,
+        fee: 30000,
+        feeUnit: "チーム",
+        source: "https://www.f-channel.net/event/99999/",
+        sourceSnapshot: {
+          venue: "古いスナップショット会場",
+          description: "古い大会要項",
+        },
+        players: [],
+        waitlist: [],
+        expenses: [],
+      },
+    ],
+  });
+  const document = dom.window.document;
+  document.querySelector("#dashboardEvents [data-open='edit-1']").click();
+  document.querySelector("#modalRoot [data-action='edit']").click();
+  const typeSelect = document.querySelector("#eventForm [name='type']");
+  typeSelect.value = "練習会";
+  typeSelect.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+  assert.equal(document.querySelector("#saveEvent").textContent, "変更を保存");
+  typeSelect.value = "大会";
+  typeSelect.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+  document.querySelector("#eventForm [name='source']").value = "";
+  document.querySelector("#saveEvent").click();
+  assert.doesNotMatch(document.querySelector("#modalRoot").textContent, /古いスナップショット会場/);
+  dom.window.close();
+});
+
+test("STATE_CONFLICT reloads shared state even while the event detail modal is open", async () => {
+  let getCalls = 0;
+  const futureDate = new Date(Date.now() + 10 * 86400000).toISOString();
+  const dom = new JSDOM(html, {
+    url: "https://mfc.test/",
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+  });
+  dom.window.localStorage.setItem(
+    "mfc_auth_session_v1",
+    JSON.stringify({
+      access_token: "member-jwt",
+      refresh_token: "refresh-token",
+      user: {
+        id: "member-1",
+        email: "member@example.com",
+        user_metadata: { full_name: "メンバーA" },
+      },
+    }),
+  );
+  dom.window.MFC_SUPABASE_CONFIG = {
+    url: "https://mickey.supabase.co",
+    anonKey: "public-anon-key",
+  };
+  dom.window.fetch = async (url) => {
+    const target = String(url);
+    if (target.endsWith("/rpc/get_or_create_club")) {
+      getCalls += 1;
+      const players =
+        getCalls === 1
+          ? [{ name: "メンバーA", userId: "member-1", paid: false }]
+          : [
+              { name: "メンバーA", userId: "member-1", paid: false },
+              { name: "メンバーB", userId: "member-2", paid: false },
+            ];
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            id: "club-1",
+            name: "MICKEY FOOTBALL CLUB",
+            revision: getCalls === 1 ? 1 : 2,
+            payload: {
+              events: [
+                {
+                  id: "conflict-event",
+                  title: "競合テスト",
+                  type: "練習会",
+                  date: futureDate,
+                  venue: "会場",
+                  capacity: 10,
+                  min: 2,
+                  fee: 0,
+                  feeUnit: "人",
+                  players,
+                  waitlist: [],
+                  expenses: [],
+                },
+              ],
+            },
+          }),
+      };
+    }
+    if (target.endsWith("/rpc/save_team_state")) {
+      return {
+        ok: false,
+        status: 409,
+        text: async () =>
+          JSON.stringify({ code: "40001", message: "STATE_CONFLICT" }),
+      };
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  dom.window.eval(sharedScript);
+  dom.window.eval(script);
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
+  const document = dom.window.document;
+  document.querySelector("#dashboardEvents [data-open='conflict-event']").click();
+  const checkbox = document.querySelector("#modalRoot .payment-check input");
+  checkbox.checked = true;
+  checkbox.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 260));
+  assert.equal(getCalls, 2);
+  assert.match(document.querySelector("#modalRoot").textContent, /メンバーB/);
+  dom.window.close();
+});
+
+test("shared mode locks MVP voting to the signed-in member and display-name change updates records", async () => {
+  const saves = [];
+  let revision = 5;
+  const dom = new JSDOM(html, {
+    url: "https://mfc.test/",
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+  });
+  dom.window.localStorage.setItem(
+    "mfc_auth_session_v1",
+    JSON.stringify({
+      access_token: "member-jwt",
+      refresh_token: "refresh-token",
+      user: {
+        id: "member-self",
+        email: "self@example.com",
+        user_metadata: { full_name: "旧太郎" },
+      },
+    }),
+  );
+  dom.window.MFC_SUPABASE_CONFIG = {
+    url: "https://mickey.supabase.co",
+    anonKey: "public-anon-key",
+  };
+  dom.window.fetch = async (url, options = {}) => {
+    const target = String(url);
+    if (target.endsWith("/rpc/get_or_create_club")) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            id: "club-1",
+            name: "MICKEY FOOTBALL CLUB",
+            revision,
+            payload: {
+              events: [
+                {
+                  id: "past-cup-1",
+                  title: "共有過去大会",
+                  type: "大会",
+                  date: "2025-05-10T09:00:00+09:00",
+                  venue: "会場",
+                  organizer: "旧太郎",
+                  capacity: 10,
+                  min: 2,
+                  fee: 0,
+                  feeUnit: "人",
+                  players: [
+                    { name: "旧太郎", userId: "member-self", paid: true },
+                    { name: "花子", userId: "member-other", paid: false },
+                  ],
+                  waitlist: [],
+                  expenses: [{ label: "ボール代", payer: "旧太郎", amount: 3000 }],
+                  results: [
+                    {
+                      opponent: "対戦相手",
+                      home: 1,
+                      away: 0,
+                      goals: [{ scorer: "旧太郎", assist: "花子" }],
+                    },
+                  ],
+                  mvpVotes: [],
+                },
+              ],
+            },
+          }),
+      };
+    }
+    if (target.endsWith("/auth/v1/user")) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            id: "member-self",
+            email: "self@example.com",
+            user_metadata: { full_name: "新太郎" },
+          }),
+      };
+    }
+    if (target.endsWith("/rpc/save_team_state")) {
+      saves.push(JSON.parse(options.body).p_payload);
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ revision: ++revision }),
+      };
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  dom.window.eval(sharedScript);
+  dom.window.eval(script);
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
+  const document = dom.window.document;
+  document.querySelector('[data-view="records"]').click();
+  document.querySelector('[data-action="mvp-vote"][data-id="past-cup-1"]').click();
+  const voterField = document.querySelector("#mvpVoter");
+  assert.equal(voterField.tagName, "INPUT");
+  assert.equal(voterField.readOnly, true);
+  assert.equal(voterField.value, "旧太郎");
+  document.querySelector("#mvpCandidate").value = "花子";
+  document.querySelector("#saveMvpVote").click();
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
+  assert.deepEqual(saves.at(-1).events[0].mvpVotes, [
+    { voter: "旧太郎", voterId: "member-self", candidate: "花子" },
+  ]);
+
+  document.querySelector("#accountButton").click();
+  document.querySelector("#accountDisplayName").value = "新太郎";
+  document.querySelector("#saveDisplayName").click();
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
+  const renamedEvent = saves.at(-1).events[0];
+  assert.equal(renamedEvent.players[0].name, "新太郎");
+  assert.equal(renamedEvent.players[0].paid, true);
+  assert.equal(renamedEvent.organizer, "新太郎");
+  assert.equal(renamedEvent.expenses[0].payer, "新太郎");
+  assert.equal(renamedEvent.results[0].goals[0].scorer, "新太郎");
+  assert.equal(renamedEvent.mvpVotes[0].voter, "新太郎");
+  dom.window.close();
+});
+
+test("map locate keeps locate button disabled when all venues resolve and restores canvas on error", async () => {
+  let failNext = true;
+  const dom = boot({
+    events: [
+      {
+        id: "map-err-1",
+        title: "マップ大会",
+        type: "大会",
+        date: "2027-01-10T09:00:00+09:00",
+        venue: "新宿スタジアム",
+        address: "東京都新宿区",
+        capacity: 12,
+        min: 8,
+        fee: 0,
+        feeUnit: "チーム",
+        players: [],
+        waitlist: [],
+        expenses: [],
+      },
+    ],
+  });
+  dom.window.L = {
+    map: () => ({
+      setView() { return this; },
+      fitBounds() {},
+      invalidateSize() {},
+      remove() {},
+    }),
+    tileLayer: () => ({ addTo() {} }),
+    featureGroup: () => ({
+      addTo() { return this; },
+      clearLayers() {},
+      getBounds: () => ({ pad: () => ({}) }),
+    }),
+    marker: () => ({ bindPopup() { return this; }, addTo() {} }),
+  };
+  dom.window.fetch = async (_url, options = {}) => {
+    if (failNext) {
+      failNext = false;
+      throw new Error("一時的なエラー");
+    }
+    const requested = JSON.parse(options.body || "{}").venues || [];
+    return {
+      ok: true,
+      json: async () => ({
+        results: requested.map((v, i) => ({
+          id: v.id,
+          latitude: 35.69 + i * 0.01,
+          longitude: 139.7 + i * 0.01,
+          label: v.venue || "会場",
+          provider: "OpenStreetMap",
+        })),
+      }),
+    };
+  };
+  const document = dom.window.document;
+  document.querySelector('[data-view="map"]').click();
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 20));
+  assert.equal(document.querySelector("#venueMapLocate").disabled, false);
+
+  document.querySelector("#venueMapLocate").click();
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 20));
+  assert.equal(document.querySelector("#venueMapLocate").disabled, true);
+  dom.window.close();
+});
+
+test("recovery completion restores auth gate heading and divider, and token_hash links verify via API", async () => {
+  const calls = [];
+  const dom = new JSDOM(html, {
+    url: "https://mfc.test/?token_hash=pkce-hash-1&type=recovery",
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+  });
+  dom.window.MFC_SUPABASE_CONFIG = {
+    url: "https://mickey.supabase.co",
+    anonKey: "public-anon-key",
+  };
+  dom.window.fetch = async (url, options = {}) => {
+    calls.push({ url: String(url), options });
+    if (String(url).endsWith("/auth/v1/verify")) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ access_token: "verified-recovery-jwt" }),
+      };
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify({ id: "member-1" }) };
+  };
+  dom.window.eval(sharedScript);
+  dom.window.eval(script);
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
+  const document = dom.window.document;
+  assert.equal(document.querySelector("#sharedRecoveryCompleteForm").hidden, false);
+  document.querySelector("#recoveryPassword").value = "new-password-123";
+  document.querySelector("#recoveryPasswordConfirm").value = "new-password-123";
+  await document.querySelector("#sharedRecoveryCompleteForm").onsubmit(
+    new dom.window.Event("submit", { cancelable: true }),
+  );
+  assert.equal(document.querySelector(".shared-gate-divider").hidden, false);
+  assert.equal(
+    document.querySelector("#sharedGate .shared-gate-heading h2").textContent,
+    "MICKEY FOOTBALL CLUB",
+  );
+  assert.ok(calls.some((c) => c.url.endsWith("/auth/v1/verify")));
+  dom.window.close();
+});
