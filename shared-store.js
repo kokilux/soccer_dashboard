@@ -77,28 +77,79 @@
     return readResponse(response);
   }
 
+  function isInvalidRefreshToken(error) {
+    const code = String(error?.code || "").toLowerCase();
+    const message = String(error?.message || "").toLowerCase();
+    return (
+      error?.status === 400 &&
+      (["invalid_grant", "refresh_token_not_found", "invalid_refresh_token"].includes(code) ||
+        /invalid refresh token|refresh token (was )?not found|refresh token has expired/.test(message))
+    );
+  }
+
+  function latestStoredSession() {
+    const stored = readJson(sessionKey);
+    return stored?.access_token && stored?.refresh_token ? stored : null;
+  }
+
   async function refreshSession() {
     if (!session?.refresh_token) throw new Error("再ログインしてください。");
     if (refreshing) return refreshing;
-    refreshing = authRequest("token?grant_type=refresh_token", {
-      refresh_token: session.refresh_token,
-    })
-      .then((value) => {
+
+    const performRefresh = async () => {
+      // Another tab may already have rotated this refresh token. Always prefer
+      // the newest persisted token before calling Supabase (tokens are single-use).
+      const latest = latestStoredSession();
+      if (latest && latest.refresh_token !== session.refresh_token) {
+        saveSession(latest);
+        return latest;
+      }
+
+      const tokenBeingRefreshed = session.refresh_token;
+      try {
+        const value = await authRequest("token?grant_type=refresh_token", {
+          refresh_token: tokenBeingRefreshed,
+        });
         saveSession(value);
         return value;
-      })
-      .catch((error) => {
-        saveSession(null);
+      } catch (error) {
+        // A concurrent tab may have completed refresh while this request was in
+        // flight. Reuse its new session instead of treating this tab as logged out.
+        const afterFailure = latestStoredSession();
+        if (afterFailure && afterFailure.refresh_token !== tokenBeingRefreshed) {
+          saveSession(afterFailure);
+          return afterFailure;
+        }
+        // Network and server errors are transient. Keep the refresh token so the
+        // next request can retry; only discard a token Auth explicitly rejects.
+        if (isInvalidRefreshToken(error)) saveSession(null);
         throw error;
-      })
-      .finally(() => {
-        refreshing = null;
-      });
+      }
+    };
+
+    const withCrossTabLock = async () => {
+      if (navigator.locks?.request) {
+        return navigator.locks.request("mfc-auth-session-refresh", performRefresh);
+      }
+      return performRefresh();
+    };
+
+    refreshing = withCrossTabLock().finally(() => {
+      refreshing = null;
+    });
     return refreshing;
+  }
+
+  async function refreshIfExpiring() {
+    if (!session?.access_token) throw new Error("ログインが必要です。");
+    const expiresAt = Number(session.expires_at) || 0;
+    if (expiresAt && expiresAt <= Math.floor(Date.now() / 1000) + 30)
+      await refreshSession();
   }
 
   async function rpc(name, body, retry = true) {
     if (!session?.access_token) throw new Error("ログインが必要です。");
+    if (retry) await refreshIfExpiring();
     const response = await fetch(`${baseUrl()}/rest/v1/rpc/${name}`, {
       method: "POST",
       headers: authHeaders(session.access_token),
