@@ -225,6 +225,79 @@ test("lists and restores only through authenticated backup RPC endpoints", async
   dom.window.close();
 });
 
+test("refreshes an expired session before calling a shared RPC", async () => {
+  const calls = [];
+  const dom = boot(async (url, options = {}) => {
+    const path = String(url);
+    calls.push({ path, options });
+    if (path.includes("/auth/v1/token?grant_type=password"))
+      return jsonResponse({
+        access_token: "old-access-token",
+        refresh_token: "old-refresh-token",
+        expires_at: 1,
+        user: { id: "user-1", email: "member@example.com" },
+      });
+    if (path.includes("/auth/v1/token?grant_type=refresh_token"))
+      return jsonResponse({
+        access_token: "fresh-access-token",
+        refresh_token: "fresh-refresh-token",
+        expires_at: Math.floor(Date.now() / 1000) + 3600,
+        user: { id: "user-1", email: "member@example.com" },
+      });
+    if (path.endsWith("/rpc/get_or_create_club")) {
+      assert.equal(options.headers.Authorization, "Bearer fresh-access-token");
+      return jsonResponse({ id: "team-1", revision: 0, payload: { events: [] } });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  const shared = dom.window.MFCShared;
+  await shared.signIn("member@example.com", "password123");
+  await shared.ensureClub();
+  assert.equal(
+    calls.filter(({ path }) => path.includes("grant_type=refresh_token")).length,
+    1,
+  );
+  assert.equal(shared.getSession().refresh_token, "fresh-refresh-token");
+  dom.window.close();
+});
+
+test("keeps the session after a transient refresh failure so the user can retry", async () => {
+  let failRefresh = true;
+  const dom = boot(async (url) => {
+    const path = String(url);
+    if (path.includes("/auth/v1/token?grant_type=password"))
+      return jsonResponse({
+        access_token: "old-access-token",
+        refresh_token: "old-refresh-token",
+        expires_at: 1,
+        user: { id: "user-1", email: "member@example.com" },
+      });
+    if (path.includes("/auth/v1/token?grant_type=refresh_token")) {
+      if (failRefresh) {
+        failRefresh = false;
+        return jsonResponse({ message: "Temporary service outage" }, 503);
+      }
+      return jsonResponse({
+        access_token: "fresh-access-token",
+        refresh_token: "fresh-refresh-token",
+        expires_at: Math.floor(Date.now() / 1000) + 3600,
+        user: { id: "user-1", email: "member@example.com" },
+      });
+    }
+    if (path.endsWith("/rpc/get_or_create_club"))
+      return jsonResponse({ id: "team-1", revision: 0, payload: { events: [] } });
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  const shared = dom.window.MFCShared;
+  await shared.signIn("member@example.com", "password123");
+  await assert.rejects(shared.ensureClub(), /Temporary service outage/);
+  assert.equal(shared.getSession().refresh_token, "old-refresh-token");
+  assert.ok(dom.window.localStorage.getItem("mfc_auth_session_v1"));
+  await shared.ensureClub();
+  assert.equal(shared.getSession().refresh_token, "fresh-refresh-token");
+  dom.window.close();
+});
+
 test("sends password recovery emails and updates a password with the recovery access token", async () => {
   const calls = [];
   const dom = boot(async (url, options = {}) => {
