@@ -1,4 +1,5 @@
 const cheerio = require("cheerio");
+const { isCrossOriginRequest, rateAllowed } = require("../lib/geocode");
 
 const MAX_BYTES = 1_500_000;
 const TIMEOUT_MS = 9000;
@@ -6,23 +7,7 @@ const ALLOWED_HOSTS = new Set(["www.f-channel.net", "yoyaku.labola.jp"]);
 const requestLog = new Map();
 
 function withinRateLimit(req) {
-  const ip = String(
-    req.headers["x-forwarded-for"] || req.socket?.remoteAddress || "unknown",
-  )
-    .split(",")[0]
-    .trim();
-  const now = Date.now();
-  const recent = (requestLog.get(ip) || []).filter(
-    (time) => now - time < 60_000,
-  );
-  if (recent.length >= 12) return false;
-  recent.push(now);
-  requestLog.set(ip, recent);
-  if (requestLog.size > 2000) {
-    for (const [key, times] of requestLog)
-      if (!times.some((time) => now - time < 60_000)) requestLog.delete(key);
-  }
-  return true;
+  return rateAllowed(req, { limit: 12, windowMs: 60_000, store: requestLog });
 }
 
 async function readLimitedBody(response) {
@@ -46,7 +31,13 @@ async function readLimitedBody(response) {
 }
 
 function providerFor(url) {
-  if (url.protocol !== "https:" || !ALLOWED_HOSTS.has(url.hostname) || url.port)
+  if (
+    url.protocol !== "https:" ||
+    !ALLOWED_HOSTS.has(url.hostname) ||
+    url.port ||
+    url.username ||
+    url.password
+  )
     return null;
   if (
     url.hostname === "www.f-channel.net" &&
@@ -163,6 +154,32 @@ function sourceStatus(text) {
   return "要確認";
 }
 
+function parseEndTime(startsAt, endHourRaw, endMinuteRaw) {
+  const endHour = Number(endHourRaw);
+  const endMinute = Number(endMinuteRaw);
+  if (
+    !Number.isInteger(endHour) ||
+    !Number.isInteger(endMinute) ||
+    endMinute < 0 ||
+    endMinute > 59 ||
+    endHour < 0 ||
+    endHour > 24 ||
+    (endHour === 24 && endMinute !== 0)
+  ) {
+    return null;
+  }
+  const startMs = Date.parse(startsAt);
+  if (Number.isNaN(startMs)) return null;
+  const startJst = new Date(startMs + 9 * 60 * 60 * 1000);
+  const y = startJst.getUTCFullYear();
+  const mo = startJst.getUTCMonth();
+  const day = startJst.getUTCDate();
+  const endJstUtcMs = Date.UTC(y, mo, day, endHour, endMinute) - 9 * 60 * 60 * 1000;
+  const candidateMs = endJstUtcMs <= startMs ? endJstUtcMs + 24 * 60 * 60 * 1000 : endJstUtcMs;
+  const endDate = new Date(candidateMs);
+  return Number.isNaN(endDate.getTime()) ? null : endDate.toISOString();
+}
+
 function parseEvent(html, url, provider) {
   const $ = cheerio.load(html);
   $("script,style,noscript,svg,iframe").remove();
@@ -205,16 +222,8 @@ function parseEvent(html, url, provider) {
   const endMatch = text.match(
     /(?:開催日時|開催時間)[^\d]{0,20}\d{4}[年\/.\-]\d{1,2}[月\/.\-]\d{1,2}日?[^\d]{0,24}\d{1,2}[:：]\d{2}\s*[～〜-]\s*(\d{1,2})[:：](\d{2})/,
   );
-  let endsAt = null;
-  if (startsAt && endMatch) {
-    const startJst = new Date(Date.parse(startsAt) + 9 * 60 * 60 * 1000);
-    const y = startJst.getUTCFullYear();
-    const mo = String(startJst.getUTCMonth() + 1).padStart(2, "0");
-    const day = String(startJst.getUTCDate()).padStart(2, "0");
-    endsAt = new Date(
-      `${y}-${mo}-${day}T${String(endMatch[1]).padStart(2, "0")}:${endMatch[2]}:00+09:00`,
-    ).toISOString();
-  }
+  const endsAt =
+    startsAt && endMatch ? parseEndTime(startsAt, endMatch[1], endMatch[2]) : null;
 
   if (!title || !startsAt || !venue) {
     const missing = [
@@ -280,7 +289,13 @@ async function fetchAllowedPage(initialUrl) {
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       const location = response.headers.get("location");
       if (!location || hop === 3) break;
-      current = new URL(location, current);
+      try {
+        current = new URL(location, current);
+      } catch {
+        const error = new Error("大会ページの転送先URLが不正です。");
+        error.statusCode = 502;
+        throw error;
+      }
       continue;
     }
     if (!response.ok) {
@@ -317,6 +332,9 @@ async function handler(req, res) {
     res.setHeader("Allow", "POST");
     return res.status(405).json({ error: "POSTでURLを送信してください。" });
   }
+  if (isCrossOriginRequest(req)) {
+    return res.status(403).json({ error: "許可されていない送信元からのリクエストです。" });
+  }
   if (!withinRateLimit(req))
     return res.status(429).json({
       error:
@@ -352,3 +370,4 @@ async function handler(req, res) {
 module.exports = handler;
 module.exports.parseEvent = parseEvent;
 module.exports.providerFor = providerFor;
+module.exports.parseEndTime = parseEndTime;

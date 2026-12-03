@@ -6,7 +6,8 @@
     "node": ">=20"
   },
   "scripts": {
-    "check": "node --check app.js && node --check shared-store.js && node --check api/import-preview.js && node --check api/route-estimate.js && node --check api/venue-geocode.js",
+    "dev": "vercel dev --listen 0.0.0.0:3000",
+    "check": "node --check app.js && node --check shared-store.js && node --check supabase-config.js && node --check supabase-config.example.js && node --check lib/geocode.js && node --check api/import-preview.js && node --check api/venue-geocode.js && node --check test/import-preview.test.js && node --check test/venue-geocode.test.js && node --check test/shared-store.test.js && node --check test/sql-schema.test.js && node --check test/ui.test.js",
     "test": "node --test"
   },
   "dependencies": {

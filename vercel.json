@@ -4,9 +4,6 @@
     "api/import-preview.js": {
       "maxDuration": 30
     },
-    "api/route-estimate.js": {
-      "maxDuration": 30
-    },
     "api/venue-geocode.js": {
       "maxDuration": 30
     }

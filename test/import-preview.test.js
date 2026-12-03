@@ -1,8 +1,28 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { parseEvent, providerFor } = require("../api/import-preview");
+const handler = require("../api/import-preview");
+const { parseEvent, providerFor, parseEndTime } = handler;
 
-test("allows only supported public event detail URLs", () => {
+function mockResponse() {
+  return {
+    statusCode: 0,
+    body: null,
+    headers: {},
+    setHeader(name, value) {
+      this.headers[name] = value;
+    },
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(value) {
+      this.body = value;
+      return this;
+    },
+  };
+}
+
+test("allows only supported public event detail URLs without credentials", () => {
   assert.equal(
     providerFor(new URL("https://www.f-channel.net/event/35842/")),
     "fchannel",
@@ -20,6 +40,10 @@ test("allows only supported public event detail URLs", () => {
   );
   assert.equal(
     providerFor(new URL("http://www.f-channel.net/event/35842/")),
+    null,
+  );
+  assert.equal(
+    providerFor(new URL("https://user:pass@www.f-channel.net/event/35842/")),
     null,
   );
 });
@@ -44,6 +68,30 @@ test("parses an F-Channel event detail into the shared format", () => {
   assert.equal(item.venue, "神奈川｜Anker フロンタウン生田（ソサイチ）");
   assert.equal(item.fee, 36000);
   assert.equal(item.sourceStatus, "残りわずか");
+});
+
+test("handles midnight, rollover, and invalid end times safely without crashing", () => {
+  assert.equal(
+    parseEndTime("2026-12-13T12:00:00.000Z", "24", "00"),
+    "2026-12-13T15:00:00.000Z",
+  );
+  assert.equal(
+    parseEndTime("2026-12-13T13:00:00.000Z", "01", "00"),
+    "2026-12-13T16:00:00.000Z",
+  );
+  assert.equal(parseEndTime("2026-12-13T00:00:00.000Z", "25", "00"), null);
+  assert.equal(parseEndTime("2026-12-13T00:00:00.000Z", "12", "99"), null);
+
+  const html = `<html><body><h1>深夜フットサル大会</h1>
+    <p>開催日時 2026/12/13(日) 21:00 ～ 25:00</p>
+    <a href="/venue/detail/?no=123">多摩フットボールパーク</a>
+    <p>参加費 10,000円</p></body></html>`;
+  const item = parseEvent(
+    html,
+    new URL("https://www.f-channel.net/event/12345/"),
+    "fchannel",
+  );
+  assert.equal(item.endsAt, null);
 });
 
 test("treats timezone-free HTML datetime attributes as Japan time", () => {
@@ -137,29 +185,24 @@ test("keeps a copy of the source page text in the import preview payload", () =>
 });
 
 test("refuses a redirect from an allowed tournament host to an untrusted host", async () => {
-  const handler = require("../api/import-preview");
   const originalFetch = global.fetch;
   let fetchCount = 0;
   global.fetch = async () => {
     fetchCount += 1;
     return {
       status: 302,
-      headers: { get: (name) => name === "location" ? "https://evil.example/steal" : null },
+      headers: {
+        get: (name) =>
+          name === "location" ? "https://evil.example/steal" : null,
+      },
     };
   };
-  const response = {
-    statusCode: 0,
-    body: null,
-    headers: {},
-    setHeader(name, value) { this.headers[name] = value; },
-    status(code) { this.statusCode = code; return this; },
-    json(value) { this.body = value; return this; },
-  };
+  const response = mockResponse();
   try {
     await handler(
       {
         method: "POST",
-        headers: { "x-forwarded-for": `redirect-test-${Date.now()}` },
+        headers: { "x-vercel-forwarded-for": `redirect-test-${Date.now()}` },
         body: { url: "https://www.f-channel.net/event/35842/" },
       },
       response,
@@ -167,6 +210,113 @@ test("refuses a redirect from an allowed tournament host to an untrusted host", 
     assert.equal(response.statusCode, 400);
     assert.match(response.body.error, /許可されていないドメイン/);
     assert.equal(fetchCount, 1);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test("enforces method, cross-origin, content-type, size limit, malformed redirect, and rate limit", async () => {
+  const originalFetch = global.fetch;
+  try {
+    const getRes = mockResponse();
+    await handler({ method: "GET", headers: {} }, getRes);
+    assert.equal(getRes.statusCode, 405);
+
+    const corsRes = mockResponse();
+    await handler(
+      {
+        method: "POST",
+        headers: { host: "app.example", origin: "https://attacker.example" },
+        body: { url: "https://www.f-channel.net/event/35842/" },
+      },
+      corsRes,
+    );
+    assert.equal(corsRes.statusCode, 403);
+
+    global.fetch = async () => ({
+      ok: true,
+      status: 200,
+      headers: {
+        get: (name) => (name === "content-type" ? "application/json" : null),
+      },
+    });
+    const nonHtmlRes = mockResponse();
+    await handler(
+      {
+        method: "POST",
+        headers: { "x-vercel-forwarded-for": `nonhtml-${Date.now()}` },
+        body: { url: "https://www.f-channel.net/event/35842/" },
+      },
+      nonHtmlRes,
+    );
+    assert.equal(nonHtmlRes.statusCode, 415);
+
+    let cancelled = false;
+    global.fetch = async () => ({
+      ok: true,
+      status: 200,
+      headers: {
+        get: (name) => (name === "content-type" ? "text/html" : null),
+      },
+      body: {
+        getReader() {
+          let emitted = false;
+          return {
+            async read() {
+              if (emitted) return { done: true };
+              emitted = true;
+              return { done: false, value: Buffer.alloc(1_600_000) };
+            },
+            async cancel() {
+              cancelled = true;
+            },
+          };
+        },
+      },
+    });
+    const tooLargeRes = mockResponse();
+    await handler(
+      {
+        method: "POST",
+        headers: { "x-vercel-forwarded-for": `large-${Date.now()}` },
+        body: { url: "https://www.f-channel.net/event/35842/" },
+      },
+      tooLargeRes,
+    );
+    assert.equal(tooLargeRes.statusCode, 413);
+    assert.equal(cancelled, true);
+
+    global.fetch = async () => ({
+      status: 302,
+      headers: {
+        get: (name) => (name === "location" ? "http://[invalid" : null),
+      },
+    });
+    const badRedirectRes = mockResponse();
+    await handler(
+      {
+        method: "POST",
+        headers: { "x-vercel-forwarded-for": `badredir-${Date.now()}` },
+        body: { url: "https://www.f-channel.net/event/35842/" },
+      },
+      badRedirectRes,
+    );
+    assert.equal(badRedirectRes.statusCode, 502);
+
+    const ip = `ratelimit-${Date.now()}`;
+    let lastRes;
+    for (let i = 0; i < 13; i++) {
+      lastRes = mockResponse();
+      await handler(
+        {
+          method: "POST",
+          headers: { "x-vercel-forwarded-for": ip },
+          body: { url: "" },
+        },
+        lastRes,
+      );
+    }
+    assert.equal(lastRes.statusCode, 429);
   } finally {
     global.fetch = originalFetch;
   }
