@@ -2982,3 +2982,15 @@ body {
     align-items: flex-start;
   }
 }
+
+.past-tournament-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+@media (max-width: 560px) {
+  .past-tournament-actions {
+    justify-content: flex-start;
+  }
+}
