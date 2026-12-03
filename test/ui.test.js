@@ -693,7 +693,7 @@ test("dashboard unifies event management and shows every event rather than a sho
     id: `all-${index + 1}`,
     title: `来月の予定 ${index + 1}`,
     type: index % 2 ? "練習会" : "大会",
-    date: `2026-12-${String(index + 2).padStart(2, "0")}T10:00:00+09:00`,
+    date: new Date(Date.now() + (index + 3) * 86400000).toISOString(),
     venue: "東京の会場",
     capacity: 12,
     min: 8,
