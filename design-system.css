@@ -5398,6 +5398,12 @@ label {
   }
 }
 
+/* Avoid showing placeholder or unsynced local content while shared auth initializes. */
+.app-start-hidden,
+body.shared-startup-pending .app-shell {
+  visibility: hidden;
+}
+
 /* Redesigned shared sign-in: clear guest path, distinct member login/register flows */
 .shared-gate {
   padding: 28px;

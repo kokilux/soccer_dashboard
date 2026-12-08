@@ -84,6 +84,38 @@ test("uses consistent, accessible app navigation and Rakuten-red mobile tab bar"
   dom.window.close();
 });
 
+test("shared sign-in stays stable while the user enters credentials and does not flash the placeholder account", async () => {
+  let requestCount = 0;
+  const dom = new JSDOM(html, {
+    url: "https://mfc.test/",
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+  });
+  dom.window.MFC_SUPABASE_CONFIG = {
+    url: "https://mickey.supabase.co",
+    anonKey: "public-anon-key",
+  };
+  dom.window.fetch = async () => {
+    requestCount++;
+    throw new Error("Unexpected automatic auth request");
+  };
+  dom.window.eval(sharedScript);
+  dom.window.eval(script);
+  const document = dom.window.document;
+  assert.equal(document.querySelector("#sharedGate").hidden, false);
+  assert.equal(document.body.classList.contains("shared-startup-pending"), true);
+  assert.equal(document.querySelector(".app-shell").classList.contains("app-start-hidden"), true);
+  assert.equal(document.querySelector(".app-shell").hidden, false);
+  document.querySelector("#loginEmail").value = "member@example.com";
+  document.querySelector("#loginPassword").value = "example-password";
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 40));
+  assert.equal(document.querySelector("#loginEmail").value, "member@example.com");
+  assert.equal(document.querySelector("#loginPassword").value, "example-password");
+  assert.equal(requestCount, 0);
+  assert.equal(document.body.classList.contains("shared-startup-pending"), true);
+  dom.window.close();
+});
+
 test("guest mode joins the shared club and can create shared events without member credentials", async () => {
   const calls = [];
   let revision = 0;
@@ -136,8 +168,10 @@ test("guest mode joins the shared club and can create shared events without memb
   };
   dom.window.eval(sharedScript);
   dom.window.eval(script);
-  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
   const document = dom.window.document;
+  assert.equal(document.querySelector("#sharedGate").hidden, false);
+  document.querySelector("#sharedGuestMode").click();
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
   assert.equal(dom.window.MFCShared.isAnonymous(), true);
   assert.equal(document.querySelector("#sharedGate").hidden, true);
   assert.equal(document.body.classList.contains("shared-guest"), true);
@@ -233,8 +267,10 @@ test("explains a missing guest RPC, offers retry, and separates login from regis
   };
   dom.window.eval(sharedScript);
   dom.window.eval(script);
-  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
   const document = dom.window.document;
+  assert.equal(document.querySelector("#sharedGate").hidden, false);
+  document.querySelector("#sharedGuestMode").click();
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
   assert.match(
     document.querySelector(".shared-gate-alert").textContent,
     /データベースの初期設定が必要/,
@@ -654,9 +690,10 @@ test("falls back to member sign-in if Supabase anonymous auth is disabled", asyn
   });
   dom.window.eval(sharedScript);
   dom.window.eval(script);
-  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
   const document = dom.window.document;
   assert.equal(document.querySelector("#sharedGate").hidden, false);
+  document.querySelector("#sharedGuestMode").click();
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
   assert.ok(document.querySelector("#sharedLoginForm"));
   assert.ok(document.querySelector("#sharedGuestMode"));
   assert.match(

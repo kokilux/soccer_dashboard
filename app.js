@@ -2658,7 +2658,12 @@ function applySharedSnapshot(snapshot, announce = false) {
   state = normalizeSharedPayload(snapshot.payload, sharedDisplayName());
   lastSyncedPayload = JSON.parse(JSON.stringify(state));
   $("#sharedGate").hidden = true;
-  document.body.classList.remove("shared-gate-open", "guest-workspace");
+  document.body.classList.remove(
+    "shared-gate-open",
+    "guest-workspace",
+    "shared-startup-pending",
+  );
+  document.querySelector(".app-shell")?.classList.remove("app-start-hidden");
   if (guestMode) document.body.classList.add("shared-guest");
   else document.body.classList.remove("shared-guest");
   const breadcrumbTeam = document.querySelector(".breadcrumb-team");
@@ -2749,8 +2754,10 @@ async function initializeSharedMode() {
     );
     return;
   }
-  if (!window.MFCShared.getSession()?.access_token)
-    return activateGuestWorkspace(false);
+  if (!window.MFCShared.getSession()?.access_token) {
+    showSharedAuthGate("メンバーとしてログインするか、ゲストとして続けてください。");
+    return;
+  }
   guestMode = window.MFCShared.isAnonymous();
   await enterSharedWorkspace();
 }
@@ -2901,5 +2908,14 @@ function openAccountPanel() {
   };
 }
 
-render();
+if (SHARED_MODE) {
+  // Keep the app shell hidden until the saved auth session has been resolved.
+  // In particular, do not flash the static placeholder avatar or stale local UI.
+  document.body.classList.add("shared-startup-pending");
+  if (window.MFCShared.getSession()?.access_token)
+    showSharedAuthGate("共有スペースに接続しています…");
+} else {
+  document.querySelector(".app-shell")?.classList.remove("app-start-hidden");
+  render();
+}
 initializeSharedMode();
