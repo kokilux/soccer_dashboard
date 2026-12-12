@@ -1071,6 +1071,7 @@ test("event creation entry points use one label and tournament browsing has no m
     document.querySelector("#view-calendar [data-action='create']").textContent,
     /イベントを作成/,
   );
+  document.querySelector("#view-calendar .calendar-day:not(.has-events)").click();
   assert.match(
     document.querySelector("#view-calendar .calendar-empty button").textContent,
     /イベントを作成/,
@@ -1778,6 +1779,110 @@ test("match result records goal scorers and optional assists and keeps them on e
   dom.window.close();
 });
 
+test("records multiple goalkeepers with saves and defenders per match and preserves them for rankings", () => {
+  const names = ["GK A", "GK B", "GK C", "DEF A", "DEF B", "DEF C"];
+  const dom = boot({
+    currentUser: "メンバー",
+    events: [{
+      id: "defense-record",
+      title: "守備記録テスト",
+      type: "大会",
+      date: "2025-12-01T09:00:00+09:00",
+      venue: "スタジアム",
+      capacity: 12,
+      min: 1,
+      fee: 0,
+      feeUnit: "人",
+      players: names.map((name) => ({ name, paid: false })),
+      waitlist: [],
+      expenses: [],
+    }],
+  });
+  const document = dom.window.document;
+  document.querySelector('[data-view="history"]').click();
+  document.querySelector('[data-open="defense-record"]').click();
+  document.querySelector('[data-action="result"][data-id="defense-record"]').click();
+  document.querySelector("#homeScore").value = "1";
+  document.querySelector("#awayScore").value = "0";
+  for (const [index, [name, saves]] of [["GK A", 4], ["GK B", 2], ["GK C", 1]].entries()) {
+    document.querySelector('[data-add-goalkeeper="0"]').click();
+    const row = index;
+    document.querySelector(`[data-match-card="0"] [data-goalkeeper-name="${row}"]`).value = name;
+    document.querySelector(`[data-match-card="0"] [data-goalkeeper-saves="${row}"]`).value = String(saves);
+  }
+  for (const [index, name] of ["DEF A", "DEF B", "DEF C"].entries()) {
+    document.querySelector('[data-add-defender="0"]').click();
+    document.querySelector(`[data-match-card="0"] [data-defender-name="${index}"]`).value = name;
+  }
+  document.querySelector("#saveResult").click();
+  let saved = JSON.parse(dom.window.localStorage.getItem("playbook_mvp_v1"));
+  let match = saved.events.find((event) => event.id === "defense-record").results[0];
+  assert.deepEqual(match.goalkeepers, [
+    { name: "GK A", saves: 4 },
+    { name: "GK B", saves: 2 },
+    { name: "GK C", saves: 1 },
+  ]);
+  assert.deepEqual(match.defenders, ["DEF A", "DEF B", "DEF C"]);
+  assert.match(document.querySelector("#modalRoot").textContent, /クリーンシート/);
+  assert.match(document.querySelector("#modalRoot").textContent, /GK A（4セーブ）/);
+
+  document.querySelector('[data-action="result"][data-id="defense-record"]').click();
+  assert.equal(document.querySelectorAll("[data-goalkeeper-name]").length, 3);
+  assert.equal(document.querySelectorAll("[data-defender-name]").length, 3);
+  assert.equal(document.querySelector('[data-goalkeeper-saves="1"]').value, "2");
+  document.querySelector("#modalRoot [data-close]").click();
+  document.querySelector('[data-view="records"]').click();
+  const records = document.querySelector("#view-records");
+  assert.match(records.textContent, /セーブ数ランキング/);
+  assert.match(records.textContent, /クリーンシートランキング/);
+  for (const name of names) assert.match(records.textContent, new RegExp(name));
+  assert.match(records.textContent, /4セーブ/);
+  assert.match(records.textContent, /1試合/);
+  dom.window.close();
+});
+
+test("clean sheet rankings only count recorded players in matches where the opponent scores zero", () => {
+  const dom = boot({
+    currentUser: "メンバー",
+    events: [{
+      id: "clean-sheet-stats",
+      title: "クリーンシート集計",
+      type: "大会",
+      date: "2025-12-01T09:00:00+09:00",
+      venue: "スタジアム",
+      capacity: 12,
+      min: 1,
+      fee: 0,
+      feeUnit: "人",
+      players: [],
+      waitlist: [],
+      expenses: [],
+      results: [
+        { home: 0, away: 0, goalkeepers: [{ name: "Keeper", saves: 3 }], defenders: ["Defender A", "Defender B"] },
+        { home: 2, away: 1, goalkeepers: [{ name: "Keeper", saves: 5 }], defenders: ["Defender A"] },
+        { home: 1, away: 0, goalkeepers: [{ name: "Keeper", saves: 4 }], defenders: ["Defender B"] },
+      ],
+    }],
+  });
+  const document = dom.window.document;
+  document.querySelector('[data-view="records"]').click();
+  const cards = [...document.querySelectorAll("#view-records .leaderboard-card")];
+  const saves = cards.find((card) => card.textContent.includes("セーブ数ランキング"));
+  const cleanSheets = cards.find((card) => card.textContent.includes("クリーンシートランキング"));
+  assert.match(saves.textContent, /Keeper/);
+  assert.match(saves.textContent, /12セーブ/);
+  const rankings = Object.fromEntries(
+    [...cleanSheets.querySelectorAll(".record-ranking li")].map((row) => [
+      row.querySelector("strong").textContent,
+      row.querySelector("b").textContent,
+    ]),
+  );
+  assert.equal(rankings.Keeper, "2試合");
+  assert.equal(rankings["Defender A"], "1試合");
+  assert.equal(rankings["Defender B"], "2試合");
+  dom.window.close();
+});
+
 test("does not save a scorer entry without a scorer or with more recorded goals than the score", () => {
   const dom = boot();
   const document = dom.window.document;
@@ -2383,6 +2488,8 @@ test("shared mode locks MVP voting to the signed-in member and display-name chan
                       home: 1,
                       away: 0,
                       goals: [{ scorer: "旧太郎", assist: "花子" }],
+                      goalkeepers: [{ name: "旧太郎", saves: 3 }],
+                      defenders: ["旧太郎"],
                     },
                   ],
                   mvpVotes: [],
@@ -2441,6 +2548,8 @@ test("shared mode locks MVP voting to the signed-in member and display-name chan
   assert.equal(renamedEvent.organizer, "新太郎");
   assert.equal(renamedEvent.expenses[0].payer, "新太郎");
   assert.equal(renamedEvent.results[0].goals[0].scorer, "新太郎");
+  assert.equal(renamedEvent.results[0].goalkeepers[0].name, "新太郎");
+  assert.deepEqual(renamedEvent.results[0].defenders, ["新太郎"]);
   assert.equal(renamedEvent.mvpVotes[0].voter, "新太郎");
   dom.window.close();
 });

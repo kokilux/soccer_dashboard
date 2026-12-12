@@ -2863,6 +2863,21 @@ body {
 .result-goals li { display: flex; align-items: baseline; gap: 12px; padding: 8px 11px; border-radius: 8px; background: #f6f8f6; color: #27352e; font-size: 12px; }
 .result-goals li::before { content: "⚽"; }
 .result-goals li span { color: #777f7a; }
+.defensive-stats-field { display: grid; gap: 13px; margin-top: 8px; padding-top: 13px; border-top: 1px solid #eceeec; }
+.defensive-stats-field > .goal-scorers-heading { align-items: baseline; }
+.defensive-stats-field > .goal-scorers-heading .small-note { margin: 0; color: #7b837e; font-size: 10px; }
+.defensive-role-group { display: grid; gap: 5px; }
+.defensive-role-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.defensive-role-heading > strong { color: #435047; font-size: 11px; }
+.defensive-entries { display: grid; gap: 5px; }
+.defensive-entry-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(90px, .55fr) 30px; align-items: end; gap: 10px; }
+.defensive-entry-row.defender-entry-row { grid-template-columns: minmax(0, 1fr) 30px; }
+.defensive-entry-row label { display: grid; gap: 5px; color: #626a66; font-size: 10px; font-weight: 600; }
+.defensive-entry-row .row-action { margin-bottom: 5px; }
+.result-defense-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 14px; margin-top: 10px; color: #626d66; font-size: 11px; }
+.result-defense-summary strong { margin-right: 4px; color: #435047; }
+.clean-sheet-badge { padding: 4px 8px; border-radius: 999px; background: #e7f5eb; color: #217044; font-size: 10px; }
+.leaderboard-note { margin: -4px 0 12px; color: #7c847e; font-size: 10px; line-height: 1.5; }
 @media (max-width: 480px) {
   .goal-entry-row { grid-template-columns: minmax(0, 1fr) 28px; }
   .goal-entry-row label { grid-column: 1; }
